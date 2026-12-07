@@ -42,7 +42,8 @@ jobs:
                   url: $url,
                   icon_url: $avatar
                 },
-                footer: { text: ("⭐ " + $stars + " stars total") }
+                footer: { text: ("⭐ " + $stars + " stars total") },
+                timestamp: (now | todateiso8601)
               }]
             }')
           curl -sf -H "Content-Type: application/json" -d "$payload" "$WEBHOOK"
