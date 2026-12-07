@@ -1,6 +1,6 @@
 import type { IconName } from './components/ui/Icon'
 
-export type PageId = 'lobby' | 'history' | 'skins' | 'rpc' | 'settings'
+export type PageId = 'main' | 'history' | 'reveal' | 'accounts' | 'rpc' | 'patches' | 'settings'
 
 export interface PageDef {
   id: PageId
@@ -13,9 +13,11 @@ export interface PageDef {
 }
 
 export const PAGES: PageDef[] = [
-  { id: 'lobby', label: 'Lobby', icon: 'lobby', section: 'Ranked Solo / Duo', ready: true },
+  { id: 'main', label: 'Main', icon: 'lobby', section: 'Ranked Solo / Duo', ready: true },
   { id: 'history', label: 'History', icon: 'history', section: 'Champ selects', ready: true },
-  { id: 'skins', label: 'Skins', icon: 'skins', section: 'Coming soon', ready: false },
+  { id: 'reveal', label: 'Reveal', icon: 'reveal', section: 'Champ select & queue', ready: true },
+  { id: 'accounts', label: 'Accounts', icon: 'users', section: 'Account switcher', ready: true },
   { id: 'rpc', label: 'League RPC', icon: 'rpc', section: 'Discord Rich Presence', ready: true },
-  { id: 'settings', label: 'Settings', icon: 'settings', section: 'Automation', ready: true }
+  { id: 'patches', label: 'Patch notes', icon: 'logs', section: 'Game updates', ready: true },
+  { id: 'settings', label: 'Settings', icon: 'settings', section: 'Appearance', ready: true }
 ]

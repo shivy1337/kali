@@ -5,7 +5,7 @@ import { Tooltip } from './Tooltip'
 export type ButtonVariant = 'primary' | 'outline' | 'secondary' | 'ghost'
 
 const VARIANTS: Record<ButtonVariant, string> = {
-  primary: 'bg-accent text-primary border-accent hover:bg-accent-hover hover:border-accent-hover',
+  primary: 'bg-accent text-on-accent border-accent hover:bg-accent-hover hover:border-accent-hover',
   outline: 'bg-accent-soft text-primary border-accent hover:bg-accent/25 hover:border-accent-hover',
   secondary: 'bg-surface text-primary border-border-hover hover:bg-elevated hover:border-muted',
   ghost: 'bg-transparent text-muted border-transparent hover:bg-elevated hover:text-primary'

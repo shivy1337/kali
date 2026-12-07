@@ -28,6 +28,8 @@ const RESTART_POLL_MS = 2500
 const ACCEPT_POLL_MS = 1500
 /** After a rejoin, ignore the long-queue check briefly so we don't bounce in a loop. */
 const REJOIN_COOLDOWN_MS = 6000
+/** After a dodge, cancel any queue the client re-enters during this window (keeps you in lobby). */
+const DODGE_GUARD_MS = 15000
 
 export interface AutomationEngineOptions {
   getClient(): LcuClient | null
@@ -50,6 +52,7 @@ export class AutomationEngine {
   private restartPoll: NodeJS.Timeout | null = null
   private cooldownUntil = 0
   private rejoining = false
+  private dodgeGuardUntil = 0
 
   constructor(private readonly opts: AutomationEngineOptions) {}
 
@@ -106,10 +109,17 @@ export class AutomationEngine {
 
   onSearchState(data: unknown): void {
     const searching = ((data ?? {}) as { searchState?: string }).searchState === 'Searching'
+    const started = searching && !this.searching
     if (searching !== this.searching) {
       this.searching = searching
       if (!searching) this.cooldownUntil = 0
       this.emitStatus()
+    }
+    // Right after a dodge, the client can drop you straight back into matchmaking. While the
+    // dodge pause is active (and briefly after), pull you back out so you land in the lobby.
+    if (started && this.paused && Date.now() < this.dodgeGuardUntil) {
+      log('[auto] paused after dodge — leaving the re-entered queue')
+      void this.leaveQueue()
     }
     this.syncRestartPoll()
   }
@@ -133,13 +143,21 @@ export class AutomationEngine {
   /** A champ select ended in a dodge. */
   onDodge(): void {
     this.clearTimer('requeueTimer')
-    if (!this.queue.pauseAfterDodge.enabled) return
+    if (!this.queue.pauseAfterDodge.enabled) {
+      log('[auto] dodge detected — pause-after-dodge is off, doing nothing')
+      return
+    }
     const { seconds } = this.queue.pauseAfterDodge
     this.pauseUntil = seconds === null ? Infinity : Date.now() + seconds * 1000
     this.clearTimer('pauseTimer')
     if (seconds !== null) {
       this.pauseTimer = setTimeout(() => this.clearPause(), seconds * 1000)
     }
+    this.dodgeGuardUntil = Date.now() + DODGE_GUARD_MS
+    log(
+      `[auto] dodge detected — pausing (${seconds === null ? '∞' : seconds + 's'}) and leaving matchmaking`
+    )
+    void this.leaveQueue()
     this.syncRestartPoll()
     this.emitStatus()
   }
@@ -169,6 +187,12 @@ export class AutomationEngine {
     if (!lobby?.canStartActivity || !config || config.isCustom || !config.queueId) return
     await this.call('POST', '/lol-lobby/v2/lobby/matchmaking/search')
     console.log('[auto] re-entered queue after game')
+  }
+
+  /** Leave matchmaking so the client drops back to the lobby. */
+  private async leaveQueue(): Promise<void> {
+    await this.call('DELETE', '/lol-lobby/v2/lobby/matchmaking/search')
+    log('[auto] left matchmaking queue')
   }
 
   private syncRestartPoll(): void {

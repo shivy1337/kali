@@ -1,4 +1,5 @@
 import type {
+  EnemyPick,
   Lobby,
   LobbyOutcome,
   LobbyPlayer,
@@ -18,6 +19,24 @@ interface PlayerLookup {
 }
 
 const NO_PLAYER: PlayerLookup = { profile: null, insights: null }
+
+/**
+ * A minimal profile carrying only the name, so a revealed teammate shows up the instant we know
+ * who they are — the rank/icon/insights stream in afterwards and replace this. Mirrors how
+ * steele123/reveal paints names first and fills details async.
+ */
+function stubProfile(id: { puuid: string; gameName: string; tagLine: string }): Profile {
+  return {
+    puuid: id.puuid,
+    gameName: id.gameName,
+    tagLine: id.tagLine,
+    region: null,
+    summonerLevel: 0,
+    profileIconId: 0,
+    profileIconDataUrl: null,
+    ranked: null
+  }
+}
 
 /** The parts of `/lol-champ-select/v1/session` we read. Everything is optional on purpose. */
 interface LcuChampSelectPlayer {
@@ -106,8 +125,17 @@ interface LcuChampSelectAction {
 
 export interface LcuChampSelectSession {
   myTeam?: LcuChampSelectPlayer[]
+  theirTeam?: LcuChampSelectPlayer[]
   actions?: LcuChampSelectAction[][]
   localPlayerCellId?: number
+}
+
+/** Enemy champion picks from the session. Names stay hidden; only the champion is exposed. */
+function enemyPicks(session: LcuChampSelectSession): EnemyPick[] {
+  return (session.theirTeam ?? []).map((p) => ({
+    championId: p.championId && p.championId > 0 ? p.championId : 0,
+    position: p.assignedPosition ? p.assignedPosition.toUpperCase() : null
+  }))
 }
 
 interface LcuGameflowSession {
@@ -136,7 +164,12 @@ export class LobbyTracker {
   current: Lobby | null = null
 
   private profileCache = new Map<string, Promise<PlayerLookup>>()
+  // Resolved profile/insights values (profileCache holds the in-flight promises); lets an emit read
+  // what's ready right now without awaiting.
+  private profileValues = new Map<string, PlayerLookup>()
   private queueName: Promise<string | null> | null = null
+  private resolvedQueue: string | null = null
+  private lastEmitted: string | null = null
   private readonly reveal: ChampSelectReveal
   private startedAt = 0
   private sequence = 0
@@ -158,64 +191,100 @@ export class LobbyTracker {
     const sequence = ++this.sequence
     if (this.startedAt === 0) {
       this.startedAt = Date.now()
+      this.resolvedQueue = null
+      this.lastEmitted = null
+      const startedAtInit = this.startedAt
       this.queueName = client
         .request<LcuGameflowSession>('GET', '/lol-gameflow/v1/session')
         .then((s) => s?.gameData?.queue?.description || s?.gameData?.queue?.name || null)
         .catch(() => null)
+      // Resolve the queue name separately so it never blocks painting the team (next emit picks it up).
+      void this.queueName.then((name) => {
+        if (this.startedAt === startedAtInit) this.resolvedQueue = name
+      })
     }
     const startedAt = this.startedAt
     const locked = lockedCells(session)
     // Real identities for hidden (ranked) teammates, from the Riot Client chat roster.
     const reveals = assignReveals(session.myTeam, await this.reveal.resolve())
-
-    const [queueName, players] = await Promise.all([
-      this.queueName,
-      Promise.all(
-        session.myTeam.map(async (player, index): Promise<LobbyPlayer> => {
-          const cellId = player.cellId ?? index
-          const revealed = reveals.get(cellId)
-          const picked = player.championId ?? 0
-          const championId = picked > 0 ? picked : (player.championPickIntent ?? 0)
-          const [lookup, championName] = await Promise.all([
-            this.profileFor(client, player, revealed),
-            championId > 0 ? this.champions.name(client, championId) : null
-          ])
-          // Fall back to the chat-provided name when the summoner lookup didn't carry one.
-          const profile =
-            lookup.profile && revealed && !lookup.profile.gameName
-              ? { ...lookup.profile, gameName: revealed.gameName, tagLine: revealed.tagLine }
-              : lookup.profile
-          return {
-            cellId,
-            isLocalPlayer: cellId === session.localPlayerCellId,
-            position: player.assignedPosition ? player.assignedPosition.toUpperCase() : null,
-            champion:
-              championId > 0 && championName
-                ? {
-                    id: championId,
-                    name: championName,
-                    locked: picked > 0 && locked.has(cellId),
-                    skinId: player.selectedSkinId ?? 0
-                  }
-                : null,
-            profile,
-            insights: lookup.insights
-          }
-        })
-      )
-    ])
-
-    // A newer event (or the end of champ select) arrived while we were looking things up.
     if (sequence !== this.sequence || this.startedAt !== startedAt) return
-    this.current = {
-      id: `cs-${startedAt}`,
-      startedAt,
-      queueName,
-      players,
-      side: sideOf(session),
-      lastPick: lastPickSide(session)
+
+    // Champion names are cached for the app's lifetime, so this is instant after the first load.
+    const picks = session.myTeam.map((player, index) => {
+      const cellId = player.cellId ?? index
+      const picked = player.championId ?? 0
+      return {
+        player,
+        cellId,
+        picked,
+        championId: picked > 0 ? picked : (player.championPickIntent ?? 0),
+        revealed: reveals.get(cellId)
+      }
+    })
+    const championNames = await Promise.all(
+      picks.map((p) => (p.championId > 0 ? this.champions.name(client, p.championId) : null))
+    )
+    if (sequence !== this.sequence || this.startedAt !== startedAt) return
+
+    // The key under which this player's resolved profile is cached (own puuid, else revealed one).
+    const keyOf = (p: (typeof picks)[number]): string | undefined =>
+      p.player.puuid && p.player.puuid !== EMPTY_PUUID ? p.player.puuid : p.revealed?.puuid
+
+    const emit = (): void => {
+      if (sequence !== this.sequence || this.startedAt !== startedAt) return
+      const players = picks.map((p, i): LobbyPlayer => {
+        const key = keyOf(p)
+        const lookup = key ? this.profileValues.get(key) : undefined
+        // A name to show right away, before the full profile loads: the reveal roster, or a name the
+        // session itself carries (premades / non-anonymised lobbies).
+        const named =
+          p.revealed ??
+          (p.player.gameName && p.player.puuid && p.player.puuid !== EMPTY_PUUID
+            ? { puuid: p.player.puuid, gameName: p.player.gameName, tagLine: p.player.tagLine ?? '' }
+            : null)
+        let profile = lookup?.profile ?? (named ? stubProfile(named) : null)
+        // Fall back to the chat-provided name when a loaded profile didn't carry one.
+        if (profile && p.revealed && !profile.gameName) {
+          profile = { ...profile, gameName: p.revealed.gameName, tagLine: p.revealed.tagLine }
+        }
+        return {
+          cellId: p.cellId,
+          isLocalPlayer: p.cellId === session.localPlayerCellId,
+          position: p.player.assignedPosition ? p.player.assignedPosition.toUpperCase() : null,
+          champion:
+            p.championId > 0 && championNames[i]
+              ? {
+                  id: p.championId,
+                  name: championNames[i]!,
+                  locked: p.picked > 0 && locked.has(p.cellId),
+                  skinId: p.player.selectedSkinId ?? 0
+                }
+              : null,
+          profile,
+          insights: lookup?.insights ?? null
+        }
+      })
+      const lobby: Lobby = {
+        id: `cs-${startedAt}`,
+        startedAt,
+        queueName: this.resolvedQueue,
+        players,
+        enemies: enemyPicks(session),
+        side: sideOf(session),
+        lastPick: lastPickSide(session)
+      }
+      const signature = JSON.stringify(lobby)
+      if (signature === this.lastEmitted) return
+      this.lastEmitted = signature
+      this.current = lobby
+      this.onChange(lobby)
     }
-    this.onChange(this.current)
+
+    // Paint names + champions immediately, then re-emit as each player's profile/insights arrive.
+    emit()
+    for (const p of picks) {
+      void this.profileFor(client, p.player, p.revealed).then(() => emit())
+    }
   }
 
   /** Champ select is over (the gameflow phase moved on): archive it with its outcome. */
@@ -230,7 +299,10 @@ export class LobbyTracker {
     this.sequence++
     this.startedAt = 0
     this.queueName = null
+    this.resolvedQueue = null
+    this.lastEmitted = null
     this.profileCache = new Map()
+    this.profileValues = new Map()
     this.reveal.reset()
     if (this.current) {
       this.current = null
@@ -255,7 +327,11 @@ export class LobbyTracker {
         this.profiles.fetchByPuuid(client, puuid),
         this.insights.fetch(client, puuid)
       ])
-        .then(([result, insights]): PlayerLookup => ({ profile: result.profile, insights }))
+        .then(([result, insights]): PlayerLookup => {
+          const lookup = { profile: result.profile, insights }
+          this.profileValues.set(puuid, lookup) // so an emit can read it without awaiting
+          return lookup
+        })
         .catch(() => {
           this.profileCache.delete(puuid) // let the next session update retry
           return NO_PLAYER

@@ -8,7 +8,10 @@ export interface LiveClientPlayer {
   championName?: string
   skinID?: number
   skinName?: string
+  /** "ORDER" (blue) or "CHAOS" (red). */
   team?: string
+  /** "TOP" | "JUNGLE" | "MIDDLE" | "BOTTOM" | "UTILITY" | "" */
+  position?: string
   level?: number
   isBot?: boolean
   scores?: { kills?: number; deaths?: number; assists?: number; creepScore?: number }

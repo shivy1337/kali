@@ -1,5 +1,6 @@
 /** Types shared between main, preload and renderer. Keep this file free of runtime imports. */
 
+import type { Account, AccountInput, AccountLoginResult, LoginStepEvent } from './accounts'
 import type { AppSettings } from './app'
 import type { AutomationSettings, QueueStatus } from './automation'
 import type { RpcSettings, RpcStatus } from './rpc'
@@ -103,6 +104,14 @@ export interface LobbyPlayer {
   insights: PlayerInsights | null
 }
 
+/** An enemy champ-select slot. Ranked anonymity hides the name, but the champion pick is visible. */
+export interface EnemyPick {
+  /** Locked/picked champion id, or 0 when nothing is picked yet. */
+  championId: number
+  /** "TOP" | "JUNGLE" | … or `null` when the enemy's role isn't exposed. */
+  position: string | null
+}
+
 /** A champ select, live or finished. */
 export interface Lobby {
   id: string
@@ -111,6 +120,8 @@ export interface Lobby {
   /** e.g. "Ranked Solo/Duo". `null` if unknown. */
   queueName: string | null
   players: LobbyPlayer[]
+  /** Enemy champion picks (no identities). Empty when the queue hides the enemy team. */
+  enemies: EnemyPick[]
   /** Your team's side; `null` when the queue has no sides (e.g. blind/ARAM). */
   side: 'blue' | 'red' | null
   /** Which team gets the last pick, relative to you; `null` when picks are simultaneous. */
@@ -173,6 +184,61 @@ export interface KaliSnapshot {
 /** Third-party stats sites Kali can open players on. */
 export type LookupProvider = 'opgg' | 'ugg'
 
+/** Lane for a counter lookup. */
+export type CounterRole = 'top' | 'jungle' | 'middle' | 'bottom' | 'utility'
+
+/** One champion that counters the looked-up champion, with the opponent's win rate and sample size. */
+export interface CounterEntry {
+  championId: number
+  /** The counter's win rate in the matchup, 0..1. */
+  winRate: number
+  games: number
+}
+
+/** One League patch, scraped from the official patch-notes listing. */
+export interface PatchNote {
+  /** e.g. "26.3". */
+  version: string
+  /** e.g. "Patch 26.3 Notes". */
+  title: string
+  /** Absolute URL of the official patch notes page. */
+  url: string
+  /** ISO publish date, or `null` if unknown. */
+  date: string | null
+  /** Cover image URL, or `null`. */
+  image: string | null
+}
+
+/** Whether a champion was, on balance, buffed, nerfed, or just reworked/adjusted that patch. */
+export type PatchVerdict = 'buff' | 'nerf' | 'adjusted'
+
+/** One block of changes under a champion (an ability or "Base Stats"). */
+export interface PatchChangeGroup {
+  /** e.g. "Base Stats", "Q - Chomp". */
+  title: string
+  /** Human-readable change lines, e.g. "Armor Growth: 3.9 ⇒ 4.5". */
+  items: string[]
+}
+
+/** All the changes to one champion in a patch. */
+export interface PatchChampionChange {
+  /** ddragon numeric id for the icon; 0 if it couldn't be resolved. */
+  championId: number
+  name: string
+  /** Buff / nerf / adjusted, inferred from the change values (not an official label). */
+  verdict: PatchVerdict
+  /** Riot's short context note for the change, or `null`. */
+  summary: string | null
+  groups: PatchChangeGroup[]
+}
+
+/** The parsed champion changes of a single patch. */
+export interface PatchDetail {
+  version: string
+  url: string
+  changes: PatchChampionChange[]
+}
+
 /** Images that are loaded on demand and cached in the renderer instead of riding along in every update. */
 export type AssetKind = 'emblem' | 'champion' | 'item'
 
@@ -197,6 +263,28 @@ export interface KaliApi {
   getAsset(kind: AssetKind, key: string): Promise<string | null>
   /** Full champion list (id, name, roles) for the automation pick lists. */
   getChampions(): Promise<ChampionSummary[]>
+  /** Best champions to pick against `championId` in `role`, from U.GG matchup data. Empty on failure. */
+  getCounters(championId: number, role: CounterRole): Promise<CounterEntry[]>
+  /** Recent League patches from the official patch-notes listing, newest first. Empty on failure. */
+  getPatchNotes(): Promise<PatchNote[]>
+  /** Parsed champion buffs/nerfs for one patch (by its notes URL). `null` on failure. */
+  getPatchDetail(url: string): Promise<PatchDetail | null>
+  /** Open one patch's official notes page in the browser (validated host in main). */
+  openPatchNotes(url: string): void
+  /** Saved accounts for the account-switcher (passwords never leave main). */
+  getAccounts(): Promise<Account[]>
+  /** Create or update an account; resolves with the fresh list. */
+  saveAccount(input: AccountInput): Promise<Account[]>
+  /** Delete an account; resolves with the fresh list. */
+  deleteAccount(id: string): Promise<Account[]>
+  /** Auto-login to a saved account (closes the client and signs in). */
+  loginAccount(id: string): Promise<AccountLoginResult>
+  /** Subscribe to account-list updates (e.g. rank captured from the client). */
+  onAccounts(listener: (accounts: Account[]) => void): () => void
+  /** Subscribe to live auto-login progress (step-by-step). Returns an unsubscribe function. */
+  onLoginStep(listener: (event: LoginStepEvent) => void): () => void
+  /** Refresh one saved account's level/region/rank from the public web (OP.GG). */
+  refreshAccount(id: string): Promise<Account[]>
   copyText(text: string): Promise<void>
   /** Open a fixed app link in the browser / file explorer (the targets are resolved in main). */
   openLink(target: ExternalLink): void
@@ -244,6 +332,17 @@ export const IPC = {
   refreshProfile: 'kali:refresh-profile',
   getAsset: 'kali:get-asset',
   getChampions: 'kali:get-champions',
+  getCounters: 'kali:get-counters',
+  getPatchNotes: 'kali:get-patch-notes',
+  getPatchDetail: 'kali:get-patch-detail',
+  openPatchNotes: 'kali:open-patch-notes',
+  accountsGet: 'kali:accounts-get',
+  accountsSave: 'kali:accounts-save',
+  accountsDelete: 'kali:accounts-delete',
+  accountsLogin: 'kali:accounts-login',
+  accountsLoginStep: 'kali:accounts-login-step',
+  accountsRefresh: 'kali:accounts-refresh',
+  accounts: 'kali:accounts',
   copyText: 'kali:copy-text',
   openLink: 'kali:open-link',
   openMultiSearch: 'kali:open-multi-search',

@@ -1,4 +1,5 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
+import type { Account, LoginStepEvent } from '../shared/accounts'
 import type { QueueStatus } from '../shared/automation'
 import type { RpcStatus } from '../shared/rpc'
 import type { UpdateStatus } from '../shared/update'
@@ -31,6 +32,17 @@ const api: KaliApi = {
   refreshProfile: () => ipcRenderer.invoke(IPC.refreshProfile),
   getAsset: (kind, key) => ipcRenderer.invoke(IPC.getAsset, kind, key),
   getChampions: () => ipcRenderer.invoke(IPC.getChampions),
+  getCounters: (championId, role) => ipcRenderer.invoke(IPC.getCounters, championId, role),
+  getPatchNotes: () => ipcRenderer.invoke(IPC.getPatchNotes),
+  getPatchDetail: (url) => ipcRenderer.invoke(IPC.getPatchDetail, url),
+  openPatchNotes: (url) => ipcRenderer.send(IPC.openPatchNotes, url),
+  getAccounts: () => ipcRenderer.invoke(IPC.accountsGet),
+  saveAccount: (input) => ipcRenderer.invoke(IPC.accountsSave, input),
+  deleteAccount: (id) => ipcRenderer.invoke(IPC.accountsDelete, id),
+  loginAccount: (id) => ipcRenderer.invoke(IPC.accountsLogin, id),
+  onAccounts: (listener) => subscribe<Account[]>(IPC.accounts, listener),
+  onLoginStep: (listener) => subscribe<LoginStepEvent>(IPC.accountsLoginStep, listener),
+  refreshAccount: (id) => ipcRenderer.invoke(IPC.accountsRefresh, id),
   copyText: (text) => ipcRenderer.invoke(IPC.copyText, text),
   openLink: (target) => ipcRenderer.send(IPC.openLink, target),
   openMultiSearch: (provider, region, riotIds) =>

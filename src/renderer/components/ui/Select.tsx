@@ -70,7 +70,7 @@ export function Select<T extends string>({
         <ul
           role="listbox"
           aria-labelledby={labelId}
-          className={`absolute top-full z-30 mt-1.5 rounded-md border border-border-hover bg-surface p-1 shadow-xl shadow-base ${
+          className={`absolute top-full z-30 mt-1.5 max-h-[min(18rem,60vh)] overflow-y-auto overscroll-contain rounded-md border border-border-hover bg-surface p-1 shadow-xl shadow-base ${
             compact ? 'right-0 min-w-full' : 'right-0 left-0'
           }`}
         >

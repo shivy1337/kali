@@ -44,6 +44,8 @@ export class LiveGameTracker {
   private running = false
   private busy = false
   private readonly rankCache = new Map<string, RankedQueue | null>()
+  // Names resolved from puuid for the current game (recovers names hidden by streamer mode).
+  private readonly nameCache = new Map<string, { gameName: string; tagLine: string } | null>()
 
   constructor(
     private readonly getClient: () => LcuClient | null,
@@ -63,6 +65,7 @@ export class LiveGameTracker {
     if (this.timer) clearInterval(this.timer)
     this.timer = null
     this.rankCache.clear()
+    this.nameCache.clear()
     if (this.current) {
       this.current = null
       this.onChange(null)
@@ -87,61 +90,93 @@ export class LiveGameTracker {
         fetchLiveClientData()
       ])
       const gameData = session?.gameData
-      if (!gameData?.teamOne || !gameData.teamTwo) return
+      const allPlayers = live?.allPlayers ?? []
+      // The in-game Live Client Data API always carries all 10 players (streamer mode only blanks
+      // their names); the gameflow session can report a partial roster. So drive the roster off the
+      // live data and enrich each player with their puuid / position from gameflow by champion.
+      if (allPlayers.length === 0) return
 
-      // Join the live players to gameflow cells by champion id (unique within a draft game).
-      const liveByChamp = new Map<number, LiveClientPlayer>()
-      for (const lp of live?.allPlayers ?? []) {
-        if (!lp.championName) continue
-        const id = await this.champions.idByName(client, lp.championName)
-        if (id) liveByChamp.set(id, lp)
+      // gameflow players keyed by champion id (unique within a draft game) for puuid/position.
+      const gfByChamp = new Map<number, GfPlayer>()
+      for (const p of [...(gameData?.teamOne ?? []), ...(gameData?.teamTwo ?? [])]) {
+        if (p.championId && p.championId > 0) gfByChamp.set(p.championId, p)
       }
 
+      // Resolve every live player's champion id once, so we can match the local player and gameflow.
       const localPuuid = this.getLocalPuuid()
-      const localInTwo = gameData.teamTwo.some((p) => p.puuid && p.puuid === localPuuid)
-      const yourTeam = localInTwo ? gameData.teamTwo : gameData.teamOne
-      const enemyTeam = localInTwo ? gameData.teamOne : gameData.teamTwo
+      const resolved = await Promise.all(
+        allPlayers.map(async (lp) => ({
+          lp,
+          championId: lp.championName ? ((await this.champions.idByName(client, lp.championName)) ?? 0) : 0
+        }))
+      )
 
-      const build = (side: 'your' | 'enemy') => async (gf: GfPlayer): Promise<LivePlayer> => {
-        const championId = gf.championId ?? 0
-        const lp = liveByChamp.get(championId)
-        const { gameName, tagLine } = splitRiotId(lp)
+      // Which live team ("ORDER"/"CHAOS") is ours: find the local player's champion via gameflow.
+      let localTeam: string | null = null
+      if (localPuuid) {
+        const localGf = [...(gameData?.teamOne ?? []), ...(gameData?.teamTwo ?? [])].find(
+          (p) => p.puuid === localPuuid
+        )
+        if (localGf?.championId) {
+          localTeam = resolved.find((r) => r.championId === localGf.championId)?.lp.team ?? null
+        }
+      }
+
+      const build = async ({
+        lp,
+        championId
+      }: {
+        lp: LiveClientPlayer
+        championId: number
+      }): Promise<LivePlayer> => {
+        const gf = championId > 0 ? gfByChamp.get(championId) : undefined
+        const puuid = gf?.puuid ?? null
+        const side: 'your' | 'enemy' =
+          localTeam && lp.team ? (lp.team === localTeam ? 'your' : 'enemy') : 'your'
+        let { gameName, tagLine } = splitRiotId(lp)
+        // Streamer mode blanks the Live Client Data names: recover the real name from the puuid
+        // through the LCU (which streamer mode doesn't hide) when we have one.
+        if (!gameName && puuid) {
+          const name = await this.nameFor(client, puuid)
+          if (name) {
+            gameName = name.gameName
+            tagLine = name.tagLine
+          }
+        }
         // Prefer resolving the skin from its name (correct even when skinID is 0, e.g. skin changers).
-        const skinName = lp?.skinName ?? ''
+        const skinName = lp.skinName ?? ''
         const skinByName = skinName ? await this.champions.skinIdByName(client, skinName) : null
+        const position = gf?.selectedPosition || lp.position || null
         return {
-          puuid: gf.puuid ?? null,
-          riotId: lp?.riotId ?? (gameName ? `${gameName}#${tagLine}` : ''),
+          puuid,
+          riotId: gameName ? (tagLine ? `${gameName}#${tagLine}` : gameName) : (lp.riotId || ''),
           gameName,
           tagLine,
           championId,
-          championName: lp?.championName ?? (await this.champions.name(client, championId)),
-          skinId: skinByName ?? lp?.skinID ?? 0,
+          championName: lp.championName ?? (championId > 0 ? await this.champions.name(client, championId) : ''),
+          skinId: skinByName ?? lp.skinID ?? 0,
           skinName,
           side,
-          position: gf.selectedPosition ? gf.selectedPosition.toUpperCase() : null,
-          level: lp?.level ?? 0,
-          kills: lp?.scores?.kills ?? 0,
-          deaths: lp?.scores?.deaths ?? 0,
-          assists: lp?.scores?.assists ?? 0,
-          creepScore: lp?.scores?.creepScore ?? 0,
-          items: (lp?.items ?? [])
+          position: position ? position.toUpperCase() : null,
+          level: lp.level ?? 0,
+          kills: lp.scores?.kills ?? 0,
+          deaths: lp.scores?.deaths ?? 0,
+          assists: lp.scores?.assists ?? 0,
+          creepScore: lp.scores?.creepScore ?? 0,
+          items: (lp.items ?? [])
             .slice()
             .sort((a, b) => (a.slot ?? 0) - (b.slot ?? 0))
             .map((i) => i.itemID ?? 0)
             .filter((id) => id > 0),
-          ranked: await this.rankFor(client, gf.puuid),
-          isBot: lp?.isBot ?? false
+          ranked: await this.rankFor(client, puuid ?? undefined),
+          isBot: lp.isBot ?? false
         }
       }
 
-      const players = [
-        ...(await Promise.all(yourTeam.map(build('your')))),
-        ...(await Promise.all(enemyTeam.map(build('enemy'))))
-      ]
+      const players = await Promise.all(resolved.map(build))
       if (!this.running) return
       this.current = {
-        queueName: gameData.queue?.description ?? gameData.queue?.name ?? null,
+        queueName: gameData?.queue?.description ?? gameData?.queue?.name ?? null,
         gameTime: Math.floor(live?.gameData?.gameTime ?? 0),
         players
       }
@@ -151,6 +186,18 @@ export class LiveGameTracker {
     } finally {
       this.busy = false
     }
+  }
+
+  /** Resolve (and cache per game) a player's real name from their puuid. */
+  private async nameFor(
+    client: LcuClient,
+    puuid: string
+  ): Promise<{ gameName: string; tagLine: string } | null> {
+    const cached = this.nameCache.get(puuid)
+    if (cached !== undefined) return cached
+    const resolved = await this.profiles.nameByPuuid(client, puuid)
+    this.nameCache.set(puuid, resolved)
+    return resolved
   }
 
   private async rankFor(client: LcuClient, puuid?: string): Promise<RankedQueue | null> {

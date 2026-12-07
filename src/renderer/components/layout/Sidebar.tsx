@@ -51,6 +51,14 @@ export function Sidebar({
               )}
               <Icon name={item.icon} className={active ? 'text-accent-hover' : ''} />
               {item.label}
+              {(item.id === 'settings' ||
+                item.id === 'reveal' ||
+                item.id === 'patches' ||
+                item.id === 'accounts') && (
+                <span className="ml-auto rounded bg-accent px-1.5 py-0.5 font-mono text-[8px] font-bold tracking-wide text-on-accent">
+                  NEW
+                </span>
+              )}
             </button>
           )
         })}

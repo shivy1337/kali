@@ -13,7 +13,7 @@ export interface RevealId {
   tagLine: string
 }
 
-const REFRESH_MS = 3000
+const REFRESH_MS = 1500
 
 /**
  * Reveals ranked-hidden champ-select teammates. The League client anonymises solo-queue teammates

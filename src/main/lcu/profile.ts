@@ -104,6 +104,27 @@ export class ProfileFetcher {
     return this.build(client, summoner, `/lol-ranked/v1/ranked-stats/${id}`)
   }
 
+  /**
+   * Just the riot id (gameName / tagLine) for any player, by PUUID. Used in-game to recover names
+   * when the Live Client Data API hides them (streamer mode blanks port 2999, but this
+   * authenticated LCU lookup still returns the real name). `null` on failure.
+   */
+  async nameByPuuid(
+    client: LcuClient,
+    puuid: string
+  ): Promise<{ gameName: string; tagLine: string } | null> {
+    try {
+      const summoner = await client.request<LcuSummoner>(
+        'GET',
+        `/lol-summoner/v2/summoners/puuid/${encodeURIComponent(puuid)}`
+      )
+      if (!summoner?.gameName) return null
+      return { gameName: summoner.gameName, tagLine: summoner.tagLine ?? '' }
+    } catch {
+      return null
+    }
+  }
+
   /** Just the ranked queues for any player, by PUUID (for the live-game roster). `null` on failure. */
   async rankedByPuuid(client: LcuClient, puuid: string): Promise<Profile['ranked']> {
     try {

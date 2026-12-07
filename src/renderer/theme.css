@@ -23,6 +23,7 @@
   --color-accent: #2f6bff;
   --color-accent-hover: #4d82ff;
   --color-accent-soft: rgba(47, 107, 255, 0.14);
+  --color-on-accent: #ffffff; /* text/icons on a solid accent fill (e.g. primary buttons) */
 
   --color-cyan: #35d8f5; /* connected / live */
   --color-gold: #e3b341; /* Master+ ranks, LP */
@@ -43,10 +44,11 @@
   --color-tier-challenger: #e3b341;
   --color-tier-challenger-2: #35d8f5;
 
-  /* Display serif for headings, tier names and buttons (font-display). */
-  --font-display: 'Cinzel Variable', 'Cinzel', Georgia, serif;
+  /* Everything on Inter (matches the reveal app). font-display / font-mono alias to Inter so the
+     existing utility classes keep working, just without the serif / monospace faces. */
   --font-sans: 'Inter Variable', 'Inter', 'Segoe UI', system-ui, sans-serif;
-  --font-mono: 'JetBrains Mono Variable', 'JetBrains Mono', Consolas, monospace;
+  --font-display: 'Inter Variable', 'Inter', 'Segoe UI', system-ui, sans-serif;
+  --font-mono: 'Inter Variable', 'Inter', 'Segoe UI', system-ui, sans-serif;
 
   --radius-card: 8px;
 }

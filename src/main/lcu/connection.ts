@@ -35,6 +35,13 @@ import { LcuSocket, type LcuEvent } from './socket'
 
 const POLL_MS = 2000
 const PROFILE_REFRESH_MS = 60_000
+/**
+ * During champ select, re-run the lobby/reveal resolution on a timer. The reveal (real names for
+ * ranked-hidden teammates) otherwise only recomputes on socket session events, and the quiet
+ * planning phase has almost none — so names used to appear only once banning started. Polling makes
+ * them show within a second or two of entering champ select.
+ */
+const CS_REVEAL_POLL_MS = 1500
 /** The PowerShell fallback is slow (~0.5s per spawn), so only try it every Nth poll. */
 const PROCESS_LOOKUP_EVERY = 3
 
@@ -88,6 +95,7 @@ export class LcuConnection {
   private itemPaths: Map<number, string> | null = null
   private automationSettings: AutomationSettings = DEFAULT_AUTOMATION
   private timer: NodeJS.Timeout | null = null
+  private csRevealPoll: NodeJS.Timeout | null = null
   private running = false
   private inFlight: Promise<void> | null = null
   private nextProfileAt = 0
@@ -155,6 +163,7 @@ export class LcuConnection {
     this.running = false
     if (this.timer) clearTimeout(this.timer)
     this.timer = null
+    this.stopCsRevealPoll()
     this.socket?.close()
     this.socket = null
     this.client?.dispose()
@@ -340,6 +349,7 @@ export class LcuConnection {
   }
 
   private dropClient(): void {
+    this.stopCsRevealPoll()
     this.socket?.close()
     this.socket = null
     this.client?.dispose()
@@ -371,6 +381,7 @@ export class LcuConnection {
     this.champSelectAuto.onPhase(previous, phase)
     this.liveGameTracker.onPhase(previous, phase)
     if (previous === 'ChampSelect') {
+      this.stopCsRevealPoll()
       const played = PLAYED_PHASES.has(phase)
       this.lobbyTracker.finish(played ? 'played' : 'dodged')
       if (!played) this.automation.onDodge()
@@ -389,6 +400,38 @@ export class LcuConnection {
         .catch(() => {
           // Session not ready yet: the next session event fills it in.
         })
+      this.startCsRevealPoll(client)
+    }
+  }
+
+  /**
+   * Keep resolving the reveal/lobby during champ select even when no session events arrive (the
+   * planning phase is quiet), so hidden teammates' names appear early instead of only at ban time.
+   */
+  private startCsRevealPoll(client: LcuClient): void {
+    this.stopCsRevealPoll()
+    this.csRevealPoll = setInterval(() => {
+      if (this.client !== client || this.phase !== 'ChampSelect') {
+        this.stopCsRevealPoll()
+        return
+      }
+      void client
+        .request<LcuChampSelectSession>('GET', URI_CHAMP_SELECT)
+        .then((session) =>
+          this.client === client && this.phase === 'ChampSelect'
+            ? this.lobbyTracker.update(client, session)
+            : undefined
+        )
+        .catch(() => {
+          // Transient read failure: the next tick retries.
+        })
+    }, CS_REVEAL_POLL_MS)
+  }
+
+  private stopCsRevealPoll(): void {
+    if (this.csRevealPoll) {
+      clearInterval(this.csRevealPoll)
+      this.csRevealPoll = null
     }
   }
 
