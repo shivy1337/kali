@@ -1,0 +1,46 @@
+name: Discord release announcement
+
+# Fires when you publish a GitHub Release (the release workflow creates it on a v* tag).
+# Posts the version + changelog + a download link to Discord via a webhook.
+# Setup: the repo secret DISCORD_CHANGELOG holds the webhook URL of your changelog channel.
+# (repo → Settings → Secrets and variables → Actions → New repository secret)
+on:
+  release:
+    types: [published]
+
+jobs:
+  announce:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Notify Discord
+        env:
+          WEBHOOK: ${{ secrets.DISCORD_CHANGELOG || secrets.DISCORD_WEBHOOK }}
+          NAME: ${{ github.event.release.name }}
+          TAG: ${{ github.event.release.tag_name }}
+          BODY: ${{ github.event.release.body }}
+          URL: ${{ github.event.release.html_url }}
+        run: |
+          if [ -z "$WEBHOOK" ]; then
+            echo "No Discord webhook secret set — skipping."
+            exit 0
+          fi
+          # Title: prefer the release name, else the tag. Keep the changelog within Discord's limit.
+          TITLE="${NAME:-$TAG}"
+          NOTES=$(printf '%s' "$BODY" | head -c 3500)
+          payload=$(jq -n \
+            --arg title "$TITLE" \
+            --arg notes "$NOTES" \
+            --arg url "$URL" \
+            '{
+              username: "Kali",
+              embeds: [{
+                title: $title,
+                url: $url,
+                color: 16711680,
+                description: (
+                  (if ($notes | length) > 0 then ($notes + "\n\n") else "" end)
+                  + "Restart Kali to update automatically.\n\n[📥 Download](" + $url + ")"
+                )
+              }]
+            }')
+          curl -sf -H "Content-Type: application/json" -d "$payload" "$WEBHOOK"

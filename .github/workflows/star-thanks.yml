@@ -1,0 +1,48 @@
+name: Star thanks
+
+# Fires whenever someone stars the repo (GitHub sends a "watch / started" event).
+# Posts a thank-you message to a Discord channel via a webhook.
+# Setup: create a Discord webhook (Channel → Edit → Integrations → Webhooks → New Webhook,
+# copy the URL) and add it to the repo as a secret named DISCORD_WEBHOOK
+# (repo → Settings → Secrets and variables → Actions → New repository secret).
+on:
+  watch:
+    types: [started]
+
+jobs:
+  thanks:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Notify Discord
+        env:
+          WEBHOOK: ${{ secrets.DISCORD_WEBHOOK }}
+          STARGAZER: ${{ github.event.sender.login }}
+          STARGAZER_URL: ${{ github.event.sender.html_url }}
+          AVATAR: ${{ github.event.sender.avatar_url }}
+          STARS: ${{ github.event.repository.stargazers_count }}
+          REPO: ${{ github.event.repository.name }}
+        run: |
+          if [ -z "$WEBHOOK" ]; then
+            echo "DISCORD_WEBHOOK secret is not set — skipping."
+            exit 0
+          fi
+          # Build the JSON safely with jq so a username can never break the payload.
+          payload=$(jq -n \
+            --arg name "$STARGAZER" \
+            --arg url "$STARGAZER_URL" \
+            --arg avatar "$AVATAR" \
+            --arg repo "$REPO" \
+            --arg stars "$STARS" \
+            '{
+              username: "Kali",
+              embeds: [{
+                color: 16711680,
+                author: {
+                  name: ($name + " just starred " + $repo + ", thanks! ⭐"),
+                  url: $url,
+                  icon_url: $avatar
+                },
+                footer: { text: ("⭐ " + $stars + " stars total") }
+              }]
+            }')
+          curl -sf -H "Content-Type: application/json" -d "$payload" "$WEBHOOK"
