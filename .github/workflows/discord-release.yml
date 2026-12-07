@@ -39,7 +39,7 @@ jobs:
                 color: 16711680,
                 description: (
                   (if ($notes | length) > 0 then ($notes + "\n\n") else "" end)
-                  + "Restart Kali to update automatically.\n\n[📥 Download](" + $url + ")"
+                  + "[📥 Download](" + $url + ")"
                 )
               }]
             }')
