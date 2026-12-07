@@ -27,20 +27,16 @@ jobs:
           # Title: prefer the release name, else the tag. Keep the changelog within Discord's limit.
           TITLE="${NAME:-$TAG}"
           NOTES=$(printf '%s' "$BODY" | head -c 3500)
+          # Embed = the version title (links to the release page) + exactly the notes you write.
           payload=$(jq -n \
             --arg title "$TITLE" \
             --arg notes "$NOTES" \
             --arg url "$URL" \
             '{
               username: "Kali",
-              embeds: [{
-                title: $title,
-                url: $url,
-                color: 16711680,
-                description: (
-                  (if ($notes | length) > 0 then ($notes + "\n\n") else "" end)
-                  + "[📥 Download](" + $url + ")"
-                )
-              }]
+              embeds: [
+                ({ title: $title, url: $url, color: 16711680 }
+                 + (if ($notes | length) > 0 then { description: $notes } else {} end))
+              ]
             }')
           curl -sf -H "Content-Type: application/json" -d "$payload" "$WEBHOOK"
