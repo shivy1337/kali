@@ -468,22 +468,30 @@ export async function loginToAccount(
       return { ok: false, error: 'Sign-in timed out. Finish any 2FA in the Riot window and retry.' }
     }
 
-    // 8 — launch League and close our debug renderer.
+    // 8 — launch League. Order matters (mirrors LeagueAccounts): tear down the debug renderer
+    //     FIRST, then ask the client to launch the game. Launching while our debug UX renderer is
+    //     still attached is what made the game fail to open / need several tries.
     onStep('launching')
-    await setRegionForAccount(lock, product).catch(() => {})
-    await localApi(
-      lock,
-      'POST',
-      `/product-launcher/v1/products/${product}/patchlines/live`,
-      '{}'
-    ).catch(() => {})
 
-    // Browser.close tears down the websocket, so its reply usually never arrives — fire and forget,
-    // never await it (awaiting would hang the whole login right at the finish line).
+    // Close the temporary debug renderer before launching. Browser.close kills the websocket, so
+    // its reply never arrives — fire and forget, give the child a moment to exit, then drop the socket.
     cdp.send('Browser.close').catch(() => {})
-    await sleep(400)
+    await sleep(800)
     cdp.close()
     cdp = null
+
+    // Best-effort: make sure the client's region matches the account before launching.
+    await setRegionForAccount(lock, product).catch(() => {})
+
+    // Launch through the client's product launcher, retrying until it takes. The old code fired
+    // this once and never checked the result, so a slow/patching client silently never launched.
+    const launched = await launchProduct(lock, product, onStep)
+    if (!launched) {
+      return {
+        ok: false,
+        error: 'Signed in, but League did not start. Open it from the Riot Client.'
+      }
+    }
 
     onStep('done')
     return { ok: true, username }
@@ -491,6 +499,42 @@ export async function loginToAccount(
     if (cdp) cdp.close()
     const message = err instanceof Error ? err.message : 'Auto-login failed.'
     return { ok: false, error: message }
+  }
+}
+
+/**
+ * Ask the Riot Client to launch a product (League/TFT) through its local product-launcher, and
+ * keep asking until it takes. Mirrors LeagueAccounts' launch handling:
+ *   - 2xx or 423 ("already launching") -> accepted, we're done.
+ *   - 424 ("not up to date") -> the client is patching the game; it WILL open when the patch
+ *     finishes, so we report that and treat it as accepted.
+ *   - timeout / other status -> the client may still be coming up; retry for a short window.
+ * Returns false only if it never accepts within the window.
+ */
+async function launchProduct(
+  lock: Lockfile,
+  product: string,
+  onStep: StepReporter
+): Promise<boolean> {
+  const deadline = Date.now() + 30_000
+  for (;;) {
+    try {
+      const { status } = await localApi(
+        lock,
+        'POST',
+        `/product-launcher/v1/products/${product}/patchlines/live`,
+        '{}'
+      )
+      if ((status >= 200 && status < 300) || status === 423) return true
+      if (status === 424) {
+        onStep('launching', 'League is updating — it will open when the patch finishes.')
+        return true
+      }
+    } catch {
+      // network/timeout — the client may still be initializing; keep trying
+    }
+    if (Date.now() > deadline) return false
+    await sleep(1000)
   }
 }
 
