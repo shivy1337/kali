@@ -1,5 +1,5 @@
-import { Fragment, useState } from 'react'
-import type { CounterRole, LiveGame, LivePlayer } from '../../shared/types'
+import { useState } from 'react'
+import type { LiveGame, LivePlayer } from '../../shared/types'
 import { tierName } from '../lib/format'
 import { positionLabel } from '../lib/phase'
 import { usePrefs } from '../lib/prefs'
@@ -7,16 +7,9 @@ import { tierStyle } from '../lib/tiers'
 import { useAsset } from '../lib/useAsset'
 import { CountersInline } from './CountersInline'
 import { ItemRow } from './ItemRow'
+import { LivePlayerDetailModal } from './LivePlayerDetailModal'
 import { Pill } from './ui/Pill'
 import { TierImage } from './ui/RankEmblem'
-
-const POS_TO_ROLE: Record<string, CounterRole> = {
-  TOP: 'top',
-  JUNGLE: 'jungle',
-  MIDDLE: 'middle',
-  BOTTOM: 'bottom',
-  UTILITY: 'utility'
-}
 
 function clock(seconds: number): string {
   const m = Math.floor(seconds / 60)
@@ -170,9 +163,7 @@ function TeamCell({
       </div>
     )
   }
-  const role = player.position ? POS_TO_ROLE[player.position] : undefined
-  const counter =
-    onCounter && role && player.championId > 0 ? () => onCounter(player) : undefined
+  const counter = onCounter && player.championId > 0 ? () => onCounter(player) : undefined
   return (
     <PlayerRow
       player={player}
@@ -197,28 +188,30 @@ export function LiveGameView({
   className?: string
 }) {
   const prefs = usePrefs()
-  const [counter, setCounter] = useState<{ championId: number; role: CounterRole } | null>(null)
+  const [counter, setCounter] = useState<number | null>(null)
+  const [detail, setDetail] = useState<LivePlayer | null>(null)
   const your = byRole(game.players.filter((p) => p.side === 'your'))
   const enemy = byRole(game.players.filter((p) => p.side === 'enemy'))
-  // Clicking a player jumps straight to their op.gg (or the chosen lookup provider).
+  // Clicking a player opens their in-app details (rank, mastery, recent games), or jumps straight
+  // to their op.gg — whichever the "Clicking a player" preference is set to. Fall back to the
+  // browser when we can't load details in-app (no PUUID, e.g. a hidden player or a bot).
   const openProfile = (p: LivePlayer): void => {
     if (!region || !p.gameName) return
     const riotId = p.tagLine ? `${p.gameName}#${p.tagLine}` : p.gameName
     window.kali.openPlayerProfile(prefs.lookup, region, riotId)
   }
+  const openPlayer = (p: LivePlayer): void => {
+    if (prefs.playerClick === 'details' && p.puuid) setDetail(p)
+    else openProfile(p)
+  }
   // Clicking an enemy's champion toggles the best champions to pick into them (U.GG matchup data),
-  // shown inline below the teams.
+  // shown inline below the teams. No role needed — counters are aggregated across all lanes.
   const toggleCounter = (p: LivePlayer): void => {
-    const role = p.position ? POS_TO_ROLE[p.position] : undefined
-    if (!role || p.championId <= 0) return
-    setCounter((c) =>
-      c && c.championId === p.championId && c.role === role ? null : { championId: p.championId, role }
-    )
+    if (p.championId <= 0) return
+    setCounter((c) => (c === p.championId ? null : p.championId))
   }
-  const isCounterSelected = (p: LivePlayer | undefined): boolean => {
-    if (!counter || !p || !p.position) return false
-    return counter.championId === p.championId && counter.role === POS_TO_ROLE[p.position]
-  }
+  const isCounterSelected = (p: LivePlayer | undefined): boolean =>
+    !!p && p.championId > 0 && counter === p.championId
 
   return (
     <section
@@ -231,33 +224,48 @@ export function LiveGameView({
           {clock(game.gameTime)}
         </Pill>
       </div>
-      <div className="grid grid-cols-2 gap-x-4 gap-y-1">
-        <div className="mb-1 font-mono text-[10px] tracking-[0.16em] text-cyan uppercase">
-          Your team
+      {/* Container queries: the roster molds to the width of this card, not the whole window.
+          Narrow (app not maximized) -> one column, teams stacked, every row full-width and readable.
+          Wide (roughly fullscreen) -> the two teams sit side by side as before. */}
+      <div className="@container">
+        <div className="grid grid-cols-1 gap-x-4 gap-y-4 @3xl:grid-cols-2 @3xl:gap-y-1">
+          <div className="min-w-0 space-y-1">
+            <div className="mb-1 font-mono text-[10px] tracking-[0.16em] text-cyan uppercase">
+              Your team
+            </div>
+            {your.map((player, i) => (
+              <TeamCell
+                key={player.puuid || `your-${i}`}
+                player={player}
+                localPuuid={localPuuid}
+                onOpen={openPlayer}
+              />
+            ))}
+          </div>
+          <div className="min-w-0 space-y-1">
+            <div className="mb-1 font-mono text-[10px] tracking-[0.16em] text-red uppercase">
+              Enemy team
+            </div>
+            {enemy.map((player, i) => (
+              <TeamCell
+                key={player.puuid || `enemy-${i}`}
+                player={player}
+                localPuuid={localPuuid}
+                onOpen={openPlayer}
+                onCounter={toggleCounter}
+                counterSelected={isCounterSelected(player)}
+              />
+            ))}
+          </div>
         </div>
-        <div className="mb-1 font-mono text-[10px] tracking-[0.16em] text-red uppercase">
-          Enemy team
-        </div>
-        {Array.from({ length: Math.max(your.length, enemy.length) }).map((_, i) => (
-          <Fragment key={i}>
-            <TeamCell player={your[i]} localPuuid={localPuuid} onOpen={openProfile} />
-            <TeamCell
-              player={enemy[i]}
-              localPuuid={localPuuid}
-              onOpen={openProfile}
-              onCounter={toggleCounter}
-              counterSelected={isCounterSelected(enemy[i])}
-            />
-          </Fragment>
-        ))}
       </div>
 
-      {counter && (
-        <CountersInline
-          championId={counter.championId}
-          role={counter.role}
-          onClose={() => setCounter(null)}
-        />
+      {counter !== null && (
+        <CountersInline championId={counter} onClose={() => setCounter(null)} />
+      )}
+
+      {detail && (
+        <LivePlayerDetailModal player={detail} region={region} onClose={() => setDetail(null)} />
       )}
     </section>
   )

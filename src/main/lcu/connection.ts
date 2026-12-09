@@ -11,6 +11,9 @@ import type {
   GamePhase,
   LiveGame,
   Lobby,
+  MatchDetail,
+  MatchHistoryEntry,
+  PlayerDetails,
   Profile
 } from '../../shared/types'
 import { ChampSelectAutomation } from '../automation/champSelect'
@@ -29,6 +32,7 @@ import {
 import { EmblemStore } from './emblems'
 import { InsightsFetcher } from './insights'
 import { LobbyTracker, type LcuChampSelectSession } from './lobby'
+import type { LpStore } from './lpStore'
 import { fetchImage, ProfileFetcher } from './profile'
 import { RiotClient } from './riotClient'
 import { LcuSocket, type LcuEvent } from './socket'
@@ -85,6 +89,7 @@ export class LcuConnection {
   private socket: LcuSocket | null = null
   private readonly profiles = new ProfileFetcher()
   private readonly champions = new ChampionData()
+  private readonly insights = new InsightsFetcher(this.champions)
   private readonly emblems = new EmblemStore()
   private readonly lobbyTracker: LobbyTracker
   private readonly automation: AutomationEngine
@@ -93,6 +98,9 @@ export class LcuConnection {
   private readonly riot = new RiotClient()
   private readonly itemIcons = new Map<number, string>()
   private itemPaths: Map<number, string> | null = null
+  private readonly pathedIcons = new Map<string, string>()
+  private spellPaths: Map<number, string> | null = null
+  private perkPaths: Map<number, string> | null = null
   private automationSettings: AutomationSettings = DEFAULT_AUTOMATION
   private timer: NodeJS.Timeout | null = null
   private csRevealPoll: NodeJS.Timeout | null = null
@@ -102,11 +110,14 @@ export class LcuConnection {
   private ticksSinceProcessLookup = PROCESS_LOOKUP_EVERY // look immediately on first miss
   private installDir = dirname(LOCKFILE_PATH)
 
-  constructor(private readonly events: LcuConnectionEvents) {
+  constructor(
+    private readonly events: LcuConnectionEvents,
+    private readonly lp: LpStore | null = null
+  ) {
     this.lobbyTracker = new LobbyTracker(
       this.profiles,
       this.champions,
-      new InsightsFetcher(this.champions),
+      this.insights,
       this.riot,
       (lobby) => this.events.onLobby(lobby),
       (lobby) => this.events.onLobbyFinished(lobby)
@@ -145,6 +156,123 @@ export class LcuConnection {
   /** Full champion list for the automation pick lists. */
   getChampions(): Promise<ChampionSummary[]> {
     return this.champions.list(this.client)
+  }
+
+  /**
+   * On-demand details for any player by PUUID (rank, mastery, recent games), for the in-app
+   * details modal. Works for teammates and enemies alike. `null` while disconnected or if the
+   * core summoner lookup fails; the heavier parts (mastery, match history) degrade to empty.
+   */
+  async getPlayerDetails(puuid: string): Promise<PlayerDetails | null> {
+    const client = this.client
+    if (!client || !puuid) return null
+    try {
+      const { profile } = await this.profiles.fetchByPuuid(client, puuid)
+      const [mostPlayed, recentGames] = await Promise.all([
+        this.insights.mostPlayed(client, puuid).catch(() => []),
+        this.insights.recentGames(client, puuid).catch(() => [])
+      ])
+      return {
+        puuid: profile.puuid,
+        gameName: profile.gameName,
+        tagLine: profile.tagLine,
+        region: profile.region,
+        summonerLevel: profile.summonerLevel,
+        profileIconDataUrl: profile.profileIconDataUrl,
+        ranked: profile.ranked,
+        mostPlayed,
+        recentGames
+      }
+    } catch {
+      return null
+    }
+  }
+
+  /**
+   * The logged-in player's recent games with full per-game stats, for the home match-history view.
+   * `[]` while disconnected or if the summoner / history can't be read.
+   */
+  async getMatchHistory(): Promise<MatchHistoryEntry[]> {
+    const client = this.client
+    const puuid = this.profile?.puuid
+    if (!client || !puuid) return []
+    try {
+      const entries = await this.insights.matchHistory(client, puuid)
+      if (this.lp) {
+        for (const entry of entries) entry.lpChange = this.lp.deltaFor(entry.gameId)
+      }
+      return entries
+    } catch {
+      return []
+    }
+  }
+
+  /**
+   * Epoch-ms of a player's most recent ranked solo game, for the decay estimate. Works for any
+   * puuid while a client is connected. `null` while disconnected or if none is found.
+   */
+  async getLastRankedGame(puuid: string): Promise<number | null> {
+    const client = this.client
+    if (!client || !puuid) return null
+    try {
+      return await this.insights.lastRankedGameAt(client, puuid)
+    } catch {
+      return null
+    }
+  }
+
+  /**
+   * Record this account's solo-queue LP change, attributing it to the newest ranked game that
+   * doesn't have a delta yet. Called after each profile refresh; cheap (no request) unless the LP
+   * actually moved. Best-effort — never throws into the caller.
+   */
+  private async checkLp(): Promise<void> {
+    const store = this.lp
+    const client = this.client
+    const puuid = this.profile?.puuid
+    if (!store || !client || !puuid) return
+    try {
+      const delta = await store.observe(puuid, this.profile?.ranked?.solo ?? null)
+      if (delta === null) return
+      const games = await this.insights.matchHistory(client, puuid)
+      const target = games.find((g) => g.queueId === 420 && store.deltaFor(g.gameId) === null)
+      if (target) await store.recordDelta(target.gameId, delta)
+    } catch {
+      // Best-effort: a missed delta just means that game shows no LP change.
+    }
+  }
+
+  /**
+   * Full detail (both teams + kill participation) for one of the local player's matches, for the
+   * expanded match-history row. `null` while disconnected or if the game can't be read.
+   */
+  async getMatchDetail(gameId: number, withRanks = false): Promise<MatchDetail | null> {
+    const client = this.client
+    const puuid = this.profile?.puuid
+    if (!client || !puuid || !Number.isInteger(gameId) || gameId <= 0) return null
+    try {
+      const detail = await this.insights.matchDetail(client, puuid, gameId)
+      if (!detail) return null
+      // Per-player rank is 10 extra lookups per game — only do it for an expanded row. Failures
+      // leave tier/division null and the UI simply omits the rank.
+      if (withRanks) {
+        const players = [...detail.localTeam.players, ...detail.enemyTeam.players]
+        await Promise.all(
+          players.map(async (player) => {
+            if (!player.puuid) return
+            const ranked = await this.profiles.rankedByPuuid(client, player.puuid).catch(() => null)
+            const solo = ranked?.solo
+            if (solo?.tier) {
+              player.tier = solo.tier
+              player.division = solo.division
+            }
+          })
+        )
+      }
+      return detail
+    } catch {
+      return null
+    }
   }
 
   /** Replace the automation settings (from the persisted store / the Settings UI). */
@@ -191,7 +319,69 @@ export class LcuConnection {
     if (kind === 'item') {
       return this.fetchItemIcon(Number(key))
     }
+    if (kind === 'spell') {
+      return this.fetchSpellIcon(Number(key))
+    }
+    if (kind === 'perk') {
+      return this.fetchPerkIcon(Number(key))
+    }
     return null
+  }
+
+  /** Summoner-spell icon by id (D/F spells in the match list). `null` on failure. */
+  private async fetchSpellIcon(id: number): Promise<string | null> {
+    if (!this.client || !Number.isInteger(id) || id <= 0) return null
+    if (!this.spellPaths) {
+      try {
+        const spells = await this.client.request<{ id: number; iconPath: string }[]>(
+          'GET',
+          '/lol-game-data/assets/v1/summoner-spells.json'
+        )
+        this.spellPaths = new Map(spells.filter((s) => s.iconPath).map((s) => [s.id, s.iconPath]))
+      } catch {
+        return null
+      }
+    }
+    return this.fetchPathedIcon(`spell:${id}`, this.spellPaths.get(id))
+  }
+
+  /** Rune icon by id — individual perks (keystones) and rune-tree styles (secondary). `null` on failure. */
+  private async fetchPerkIcon(id: number): Promise<string | null> {
+    if (!this.client || !Number.isInteger(id) || id <= 0) return null
+    if (!this.perkPaths) {
+      try {
+        const paths = new Map<number, string>()
+        const [perks, styles] = await Promise.all([
+          this.client.request<{ id: number; iconPath: string }[]>(
+            'GET',
+            '/lol-game-data/assets/v1/perks.json'
+          ),
+          this.client
+            .request<{ styles?: { id: number; iconPath: string }[] }>(
+              'GET',
+              '/lol-game-data/assets/v1/perkstyles.json'
+            )
+            .catch(() => ({ styles: [] }))
+        ])
+        for (const p of perks) if (p.iconPath) paths.set(p.id, p.iconPath)
+        // Rune-tree styles (e.g. Domination) — ids don't collide with individual perks.
+        for (const s of styles.styles ?? []) if (s.iconPath) paths.set(s.id, s.iconPath)
+        this.perkPaths = paths
+      } catch {
+        return null
+      }
+    }
+    return this.fetchPathedIcon(`perk:${id}`, this.perkPaths.get(id))
+  }
+
+  /** Fetch and cache an icon served at an explicit client asset path. */
+  private async fetchPathedIcon(cacheKey: string, path: string | undefined): Promise<string | null> {
+    if (!this.client || !path) return null
+    const cached = this.pathedIcons.get(cacheKey)
+    if (cached) return cached
+    const dataUrl = await fetchImage(this.client, path)
+    if (dataUrl) this.pathedIcons.set(cacheKey, dataUrl)
+    return dataUrl
   }
 
   private async fetchItemIcon(id: number): Promise<string | null> {
@@ -257,6 +447,7 @@ export class LcuConnection {
         this.nextProfileAt = complete ? Date.now() + PROFILE_REFRESH_MS : 0
         this.setState('connected')
         this.setProfile(profile)
+        void this.checkLp()
       } catch {
         // Port not open yet, or summoner endpoints 404/500 on the login screen.
         // The process is alive, so keep waiting; the next tick retries.
@@ -385,6 +576,13 @@ export class LcuConnection {
       const played = PLAYED_PHASES.has(phase)
       this.lobbyTracker.finish(played ? 'played' : 'dodged')
       if (!played) this.automation.onDodge()
+    }
+    // A game just ended: ranked LP updates on the end-of-game screen. Refresh the profile a few
+    // seconds later so `checkLp` captures the LP change and attributes it to this game.
+    if (this.lp && (phase === 'EndOfGame' || phase === 'PreEndOfGame')) {
+      setTimeout(() => {
+        if (this.running) void this.refresh()
+      }, 8000)
     }
     if (phase === 'ChampSelect' && this.client) {
       const client = this.client

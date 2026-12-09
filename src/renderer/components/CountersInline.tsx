@@ -1,16 +1,8 @@
 import { useEffect, useState } from 'react'
-import type { CounterEntry, CounterRole } from '../../shared/types'
+import type { CounterEntry } from '../../shared/types'
 import { useChampions } from '../lib/useChampions'
 import { ChampionIcon } from './ChampionIcon'
 import { Icon } from './ui/Icon'
-
-const ROLE_LABEL: Record<CounterRole, string> = {
-  top: 'Top',
-  jungle: 'Jungle',
-  middle: 'Mid',
-  bottom: 'ADC',
-  utility: 'Support'
-}
 
 function wrColor(winRate: number): string {
   if (winRate >= 0.52) return 'text-success'
@@ -19,16 +11,14 @@ function wrColor(winRate: number): string {
 }
 
 /**
- * Best champions to pick against one enemy champion in a lane (U.GG matchup data), rendered
- * inline below the roster — like steele123/reveal's "Best counters vs …" panel.
+ * Best champions to pick against one enemy champion (U.GG matchup data, all roles aggregated),
+ * rendered inline below the roster — like steele123/reveal's "Best counters vs …" panel.
  */
 export function CountersInline({
   championId,
-  role,
   onClose
 }: {
   championId: number
-  role: CounterRole
   onClose: () => void
 }) {
   const champions = useChampions()
@@ -39,7 +29,7 @@ export function CountersInline({
     let cancelled = false
     setLoading(true)
     void window.kali
-      .getCounters(championId, role)
+      .getCounters(championId)
       .catch(() => [])
       .then((list) => {
         if (cancelled) return
@@ -49,7 +39,7 @@ export function CountersInline({
     return () => {
       cancelled = true
     }
-  }, [championId, role])
+  }, [championId])
 
   const name = champions.name(championId)
   return (
@@ -57,7 +47,7 @@ export function CountersInline({
       <div className="flex items-center gap-2">
         <ChampionIcon champion={{ id: championId, name, locked: true }} size={26} plain />
         <h3 className="flex-1 text-[13px] font-bold tracking-wide uppercase">
-          Best counters vs {name} <span className="text-muted">· {ROLE_LABEL[role]}</span>
+          Best counters vs {name}
         </h3>
         <button
           type="button"

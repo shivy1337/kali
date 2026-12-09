@@ -8,6 +8,23 @@ interface LcuChampionSummary {
   roles?: string[]
 }
 
+/** Community Dragon mirror of the client's champion icons — reachable without a running client. */
+const CDRAGON_CHAMPION_ICON = (id: number): string =>
+  `https://raw.communitydragon.org/latest/plugins/rcp-be-lol-game-data/global/default/v1/champion-icons/${id}.png`
+
+/** Fetch a remote image and return it as a `data:` URL (keeps the renderer's CSP happy). Null on failure. */
+async function fetchCdnImage(url: string): Promise<string | null> {
+  try {
+    const res = await fetch(url)
+    if (!res.ok) return null
+    const type = res.headers.get('content-type') || 'image/png'
+    const base64 = Buffer.from(await res.arrayBuffer()).toString('base64')
+    return `data:${type};base64,${base64}`
+  } catch {
+    return null
+  }
+}
+
 /** Champion names and icons from the client's game data, cached for the app's lifetime. */
 export class ChampionData {
   private names: Map<number, string> | null = null
@@ -100,8 +117,14 @@ export class ChampionData {
   async icon(client: LcuClient | null, id: number): Promise<string | null> {
     const cached = this.icons.get(id)
     if (cached) return cached
-    if (!client || !Number.isInteger(id) || id <= 0) return null
-    const dataUrl = await fetchImage(client, `/lol-game-data/assets/v1/champion-icons/${id}.png`)
+    if (!Number.isInteger(id) || id <= 0) return null
+    // Prefer the running client's own asset; fall back to the Community Dragon CDN so champion
+    // icons still load when the League client is closed or not yet connected (dev, or right after
+    // an account switch killed the client).
+    let dataUrl = client
+      ? await fetchImage(client, `/lol-game-data/assets/v1/champion-icons/${id}.png`)
+      : null
+    if (!dataUrl) dataUrl = await fetchCdnImage(CDRAGON_CHAMPION_ICON(id))
     if (dataUrl) this.icons.set(id, dataUrl)
     return dataUrl
   }

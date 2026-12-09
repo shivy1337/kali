@@ -51,9 +51,9 @@ function AppearanceSection() {
   return (
     <Section title="Appearance" badge={<NewBadge />}>
       <div className="py-3.5">
-        <Title title="Theme" info="Pick a base look. Blue and Dark are dark themes; White is light." />
+        <Title title="Theme" info="Pick a base look. Blue, Dark and Grey are dark themes; White is light." />
         <p className="mt-0.5 text-xs text-muted">Sets the accent and background below; tweak each after.</p>
-        <div className="mt-3 grid grid-cols-3 gap-2.5">
+        <div className="mt-3 grid grid-cols-4 gap-2.5">
           {THEMES.map((theme) => {
             const active = prefs.theme === theme.id
             return (

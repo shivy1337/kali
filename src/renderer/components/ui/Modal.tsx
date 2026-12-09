@@ -30,7 +30,7 @@ export function Modal({
         role="dialog"
         aria-modal="true"
         aria-label={label}
-        className="w-full max-w-[460px] rounded-card border border-border-hover bg-surface p-5 shadow-2xl shadow-base"
+        className="max-h-full w-full max-w-[460px] overflow-y-auto overscroll-contain rounded-card border border-border-hover bg-surface p-5 shadow-2xl shadow-base"
       >
         {children}
       </div>

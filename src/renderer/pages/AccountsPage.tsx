@@ -7,6 +7,7 @@ import { Modal } from '../components/ui/Modal'
 import { Pill } from '../components/ui/Pill'
 import { Select, type SelectOption } from '../components/ui/Select'
 import { TierImage } from '../components/ui/RankEmblem'
+import { decayCapDays, decayEstimate } from '../lib/decay'
 import { tierName } from '../lib/format'
 import { tierStyle } from '../lib/tiers'
 
@@ -186,14 +187,73 @@ function AccountModal({
 
 // --- Card -------------------------------------------------------------------------------------
 
+/** Small decay estimate line for Diamond+ accounts (see lib/decay). */
+function DecayLine({ account, connected }: { account: Account; connected: boolean }) {
+  const canDecay = decayCapDays(account.tier) !== null
+  // undefined = not loaded yet, null = no ranked game found, number = last ranked game epoch ms
+  const [lastRanked, setLastRanked] = useState<number | null | undefined>(undefined)
+
+  useEffect(() => {
+    if (!canDecay || !connected || !account.puuid) {
+      setLastRanked(undefined)
+      return
+    }
+    let cancelled = false
+    window.kali
+      .getLastRankedGame(account.puuid)
+      .then((ms) => {
+        if (!cancelled) setLastRanked(ms)
+      })
+      .catch(() => {
+        if (!cancelled) setLastRanked(null)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [canDecay, connected, account.puuid, account.tier])
+
+  if (!canDecay) return null
+
+  let text: string
+  let cls = 'text-muted'
+  if (!account.puuid) {
+    text = 'Log in once via Kali to track decay'
+  } else if (!connected) {
+    text = 'Open League to check decay'
+  } else if (lastRanked === undefined) {
+    text = 'Checking decay…'
+  } else if (lastRanked === null) {
+    text = 'No recent ranked games'
+  } else {
+    const est = decayEstimate(account.tier, lastRanked)
+    if (!est) return null
+    if (est.decaying) {
+      text = 'Decaying now'
+      cls = 'text-red font-semibold'
+    } else {
+      text = `~${est.days} ${est.days === 1 ? 'day' : 'days'} until decay`
+      cls = est.days <= 7 ? 'text-warning font-semibold' : 'text-muted'
+    }
+  }
+
+  return (
+    <div className="mt-1.5 flex items-center gap-1 text-[11px]">
+      <Icon name="history" size={11} className="shrink-0 text-muted" />
+      <span className={cls}>{text}</span>
+    </div>
+  )
+}
+
 function AccountCard({
   account,
+  connected,
   loggingIn,
   onLogin,
   onEdit,
   onDelete
 }: {
   account: Account
+  connected: boolean
   loggingIn: boolean
   onLogin: () => void
   onEdit: () => void
@@ -262,6 +322,7 @@ function AccountCard({
             background: `linear-gradient(90deg, ${style.color}, ${style.color2 ?? style.color} 45%, transparent)`
           }}
         />
+        <DecayLine account={account} connected={connected} />
       </div>
 
       {account.note && (
@@ -575,6 +636,7 @@ export function AccountsPage({ profile }: { profile: Profile | null }) {
             <AccountCard
               key={account.id}
               account={account}
+              connected={!!profile}
               loggingIn={loginId === account.id}
               onLogin={() => void login(account.id)}
               onEdit={() => setModal({ account })}

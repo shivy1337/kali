@@ -4,7 +4,7 @@ import iconPath from '../../resources/icon.png?asset'
 import { INITIAL_QUEUE_STATUS, type QueueStatus } from '../shared/automation'
 import { DISCORD_INVITE, INITIAL_RPC_STATUS, type RpcStatus } from '../shared/rpc'
 import { INITIAL_UPDATE_STATUS, type UpdateStatus } from '../shared/update'
-import { IPC, type AssetKind, type CounterRole, type KaliSnapshot } from '../shared/types'
+import { IPC, type AssetKind, type KaliSnapshot } from '../shared/types'
 import { AccountsStore } from './accounts/store'
 import { loginToAccount } from './accounts/login'
 import { getCounters } from './data/counters'
@@ -14,6 +14,7 @@ import { Updater } from './updater'
 import { AppSettingsStore } from './appSettings'
 import { AutomationStore } from './automation/settings'
 import { LcuConnection } from './lcu/connection'
+import { LpStore } from './lcu/lpStore'
 import { multiSearchUrl, profileUrl } from './lookup'
 import { RecentLobbies } from './recentLobbies'
 import { PresenceManager, type PresenceState } from './rpc/presence'
@@ -39,9 +40,14 @@ const accounts = new AccountsStore(join(app.getPath('userData'), 'accounts.json'
 const automation = new AutomationStore(join(app.getPath('userData'), 'automation.json'))
 const appSettings = new AppSettingsStore(join(app.getPath('userData'), 'app-settings.json'))
 const rpcSettings = new RpcSettingsStore(join(app.getPath('userData'), 'rpc-settings.json'))
+const lp = new LpStore(join(app.getPath('userData'), 'lp-history.json'))
 let queueStatus: QueueStatus = INITIAL_QUEUE_STATUS
 let rpcStatus: RpcStatus = INITIAL_RPC_STATUS
 let updateStatus: UpdateStatus = INITIAL_UPDATE_STATUS
+
+// Gameflow phases where force-closing the client to switch accounts would earn a leaver/dodge
+// penalty. Queue, ready-check and post-game are safe (leaving those costs nothing).
+const PENALTY_PHASES = new Set(['ChampSelect', 'GameStart', 'InProgress', 'Reconnect'])
 
 const updater = new Updater((status) => {
   updateStatus = status
@@ -103,7 +109,7 @@ const lcu = new LcuConnection({
     send(IPC.liveGame, game)
     pushPresence()
   }
-})
+}, lp)
 
 function createWindow(): void {
   mainWindow = new BrowserWindow({
@@ -251,15 +257,34 @@ function registerIpc(): void {
     return settings
   })
   ipcMain.handle(IPC.getAsset, (_event, kind: unknown, key: unknown) => {
-    if (kind !== 'emblem' && kind !== 'champion' && kind !== 'item') return null
+    if (
+      kind !== 'emblem' &&
+      kind !== 'champion' &&
+      kind !== 'item' &&
+      kind !== 'spell' &&
+      kind !== 'perk'
+    )
+      return null
     if (typeof key !== 'string' || !/^[A-Za-z0-9]{1,24}$/.test(key)) return null
     return lcu.getAsset(kind satisfies AssetKind, key)
   })
   ipcMain.handle(IPC.getChampions, () => lcu.getChampions())
-  ipcMain.handle(IPC.getCounters, (_event, championId: unknown, role: unknown) => {
-    const roles: CounterRole[] = ['top', 'jungle', 'middle', 'bottom', 'utility']
-    if (typeof championId !== 'number' || !roles.includes(role as CounterRole)) return []
-    return getCounters(championId, role as CounterRole)
+  ipcMain.handle(IPC.getCounters, (_event, championId: unknown) => {
+    if (typeof championId !== 'number') return []
+    return getCounters(championId)
+  })
+  ipcMain.handle(IPC.getPlayerDetails, (_event, puuid: unknown) => {
+    if (typeof puuid !== 'string' || !puuid) return null
+    return lcu.getPlayerDetails(puuid)
+  })
+  ipcMain.handle(IPC.getMatchHistory, () => lcu.getMatchHistory())
+  ipcMain.handle(IPC.getMatchDetail, (_event, gameId: unknown, withRanks: unknown) => {
+    if (typeof gameId !== 'number') return null
+    return lcu.getMatchDetail(gameId, withRanks === true)
+  })
+  ipcMain.handle(IPC.getLastRankedGame, (_event, puuid: unknown) => {
+    if (typeof puuid !== 'string' || !puuid) return null
+    return lcu.getLastRankedGame(puuid)
   })
   ipcMain.handle(IPC.getPatchNotes, () => getPatchNotes())
   ipcMain.handle(IPC.getPatchDetail, (_event, url: unknown) =>
@@ -270,8 +295,14 @@ function registerIpc(): void {
   ipcMain.handle(IPC.accountsDelete, (_event, id: unknown) => accounts.remove(id))
   ipcMain.handle(IPC.accountsLogin, async (event, id: unknown) => {
     if (typeof id !== 'string') return { ok: false, error: 'No account.' }
-    if (lcu.phase === 'InProgress') {
-      return { ok: false, error: 'You’re in a game — finish or dodge before switching accounts.' }
+    // Switching force-closes the running client. In these phases League counts that as a
+    // dodge/leave and hands out a low-priority-queue penalty, so refuse instead of penalising you.
+    if (PENALTY_PHASES.has(lcu.phase)) {
+      return {
+        ok: false,
+        error:
+          'You’re in champ select or a game — switching now would close it and get you a leaver penalty. Finish or dodge it first.'
+      }
     }
     const username = accounts.username(id)
     const password = accounts.passwordFor(id)
@@ -353,7 +384,8 @@ if (!app.requestSingleInstanceLock()) {
       accounts.load(),
       automation.load(),
       appSettings.load(),
-      rpcSettings.load()
+      rpcSettings.load(),
+      lp.load()
     ])
     lcu.setAutomation(automation.settings)
     presence.setSettings(rpcSettings.settings)

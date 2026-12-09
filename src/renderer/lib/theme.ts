@@ -7,7 +7,7 @@
  * (base / surface / borders) towards a chosen colour — it recolours the app, not the buttons.
  */
 
-export type ThemeId = 'blue' | 'black' | 'white'
+export type ThemeId = 'blue' | 'black' | 'grey' | 'white'
 export type ThemeMode = 'dark' | 'light'
 
 export interface ThemePreset {
@@ -37,6 +37,18 @@ export const THEMES: ThemePreset[] = [
     id: 'black',
     label: 'Dark',
     mode: 'dark',
+    // True midnight black: with the dark-offset ramp this reads as real black, not grey.
+    color: '#000000',
+    accent: '#fe0000',
+    primary: '#f5f5f7',
+    muted: '#8b8b95',
+    onAccent: '#ffffff'
+  },
+  {
+    id: 'grey',
+    label: 'Grey',
+    mode: 'dark',
+    // The old "Dark" look: a soft near-black grey.
     color: '#121216',
     accent: '#fe0000',
     primary: '#f5f5f7',
@@ -65,7 +77,7 @@ export const DEFAULT_ACCENT = '#fe0000'
 export const DEFAULT_COLOR2 = '#3a1f5c'
 
 export function isThemeId(value: unknown): value is ThemeId {
-  return value === 'blue' || value === 'black' || value === 'white'
+  return value === 'blue' || value === 'black' || value === 'grey' || value === 'white'
 }
 
 export function presetFor(theme: ThemeId): ThemePreset {
@@ -91,6 +103,19 @@ function lighten([r, g, b]: Rgb, amount: number): Rgb {
   return [r + (255 - r) * amount, g + (255 - g) * amount, b + (255 - b) * amount].map(clamp) as Rgb
 }
 
+/**
+ * How far to pull the dark ramp toward true black. Anchored just above the surface level (~8%), so
+ * a near-black pick (most of all pure #000000) drags the base AND the surface (sidebar, inputs)
+ * down to near-black instead of leaving them grey — while the higher levels (cards, borders) keep
+ * enough lightness to stay visible. 0 for normal / bright picks and for light themes (no change),
+ * so Blue, Grey and White are untouched.
+ */
+function darkOffset(hex: string, mode: ThemeMode): number {
+  if (mode !== 'dark') return 0
+  const ANCHOR = 8
+  return Math.max(0, ANCHOR - hexToHsv(hex).v * 100)
+}
+
 /** Set the accent CSS variables from a single hex (hover = lighter, soft = translucent). */
 export function applyAccent(hex: string): void {
   const base = normalizeHex(hex) ?? THEMES[0].accent
@@ -110,6 +135,7 @@ export function applyAccent(hex: string): void {
 export function applyTint(hex: string, mode: ThemeMode): void {
   const { h, s } = hexToHsv(hex)
   const hue = h.toFixed(0)
+  const off = darkOffset(hex, mode)
   const root = document.documentElement.style
   // Dark: low-lightness surfaces that get lighter per level. Light: near-white with a hint of hue.
   const ramp: [string, number, number, number][] =
@@ -130,7 +156,8 @@ export function applyTint(hex: string, mode: ThemeMode): void {
         ]
   for (const [name, light, satScale, satCap] of ramp) {
     const sat = Math.min(Math.round(s * satScale), satCap)
-    root.setProperty(name, `hsl(${hue}, ${sat}%, ${light}%)`)
+    const l = Math.max(0, light - off)
+    root.setProperty(name, `hsl(${hue}, ${sat}%, ${l}%)`)
   }
 }
 
@@ -139,7 +166,8 @@ function baseLevel(hex: string, mode: ThemeMode): string {
   const { h, s } = hexToHsv(hex)
   const [light, satScale, satCap] = mode === 'dark' ? [5, 60, 55] : [94, 30, 16]
   const sat = Math.min(Math.round(s * satScale), satCap)
-  return `hsl(${h.toFixed(0)}, ${sat}%, ${light}%)`
+  const l = Math.max(0, light - darkOffset(hex, mode))
+  return `hsl(${h.toFixed(0)}, ${sat}%, ${l}%)`
 }
 
 /**

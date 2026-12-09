@@ -75,6 +75,144 @@ export interface PlayerInsights {
   recentSolo: RecentForm | null
 }
 
+/** One game from a player's recent match history, for the in-app details view. */
+export interface RecentGame {
+  /** League match id (for React keys). */
+  gameId: number
+  championId: number
+  championName: string
+  win: boolean
+  kills: number
+  deaths: number
+  assists: number
+  /** Total creep score (minions + monsters). */
+  cs: number
+  /** LCU queue id (420 = ranked solo, 440 = flex, 450 = ARAM, …). */
+  queueId: number
+  /** Game length in seconds. */
+  duration: number
+  /** Epoch ms when the game was created. */
+  createdAt: number
+}
+
+/** One game in the logged-in player's full match-history list (home / MAIN tab). */
+export interface MatchHistoryEntry {
+  /** League match id (React key + full-detail lookups). */
+  gameId: number
+  championId: number
+  championName: string
+  win: boolean
+  kills: number
+  deaths: number
+  assists: number
+  /** Total creep score (minions + monsters). */
+  cs: number
+  /** CS per minute, one decimal. */
+  csPerMin: number
+  /** LCU queue id (420 = ranked solo, 440 = flex, 450 = ARAM, …). */
+  queueId: number
+  /** Game length in seconds. */
+  duration: number
+  /** Epoch ms when the game was created. */
+  createdAt: number
+  /** Summoner spell ids (D / F). */
+  spell1Id: number
+  spell2Id: number
+  /** Keystone rune id (perk0); 0 if unknown. */
+  keystoneId: number
+  /** Secondary rune tree/style id (perkSubStyle); 0 if unknown. */
+  secondaryStyleId: number
+  /** Item ids in slot order (trinket last); 0 for empty slots. */
+  items: number[]
+  /**
+   * LP gained/lost in this ranked game, if Kali recorded it (forward-only, logged-in account only).
+   * `null` for older games played before Kali tracked LP, or non-ranked games.
+   */
+  lpChange: number | null
+}
+
+/** One of the ten players in a match's full scoreboard. */
+export interface ScoreboardPlayer {
+  puuid: string
+  championId: number
+  championName: string
+  champLevel: number
+  gameName: string
+  tagLine: string
+  /** "TOP" | "JUNGLE" | "MIDDLE" | "BOTTOM" | "UTILITY", or `null` if unknown. */
+  position: string | null
+  /** Current Solo/Duo tier, best-effort; `null` if unknown. */
+  tier: string | null
+  division: string | null
+  spell1Id: number
+  spell2Id: number
+  /** Keystone rune id (perk0); 0 if unknown. */
+  keystoneId: number
+  kills: number
+  deaths: number
+  assists: number
+  /** Total creep score (minions + monsters). */
+  cs: number
+  /** Gold earned. */
+  gold: number
+  /** Kill participation, 0..100; `null` if it can't be computed. */
+  killParticipation: number | null
+  visionScore: number
+  /** Item ids in slot order (trinket last); 0 for empty slots. */
+  items: number[]
+  /** True for the player whose history this match belongs to. */
+  isLocal: boolean
+}
+
+/** One team's totals in a match scoreboard. */
+export interface ScoreboardTeam {
+  win: boolean
+  kills: number
+  deaths: number
+  assists: number
+  towers: number
+  inhibitors: number
+  barons: number
+  dragons: number
+  heralds: number
+  /** Banned champion ids (0 = no ban / dodge slot). */
+  bans: number[]
+  players: ScoreboardPlayer[]
+}
+
+/** Full post-game scoreboard for one match, loaded on demand by game id. */
+export interface MatchDetail {
+  gameId: number
+  queueId: number
+  /** Game length in seconds. */
+  duration: number
+  /** The local player's team, then the enemy team. */
+  localTeam: ScoreboardTeam
+  enemyTeam: ScoreboardTeam
+}
+
+/**
+ * Everything the in-app player-details modal shows, loaded on demand by PUUID. Works for any
+ * player on the platform (teammates and enemies), not just the local player / friends.
+ */
+export interface PlayerDetails {
+  puuid: string
+  gameName: string
+  tagLine: string
+  region: string | null
+  summonerLevel: number
+  profileIconDataUrl: string | null
+  /** Solo + flex rank; `null` when ranked stats could not be loaded. */
+  ranked: {
+    solo: RankedQueue
+    flex: RankedQueue
+  } | null
+  /** Top champions by mastery points (up to 3). */
+  mostPlayed: ChampionMastery[]
+  /** The player's most recent games, newest first. Empty when unavailable. */
+  recentGames: RecentGame[]
+}
+
 export interface ChampionSummary {
   id: number
   name: string
@@ -240,7 +378,7 @@ export interface PatchDetail {
 }
 
 /** Images that are loaded on demand and cached in the renderer instead of riding along in every update. */
-export type AssetKind = 'emblem' | 'champion' | 'item'
+export type AssetKind = 'emblem' | 'champion' | 'item' | 'spell' | 'perk'
 
 /** The API exposed on `window.kali` by the preload script. */
 export interface KaliApi {
@@ -263,8 +401,19 @@ export interface KaliApi {
   getAsset(kind: AssetKind, key: string): Promise<string | null>
   /** Full champion list (id, name, roles) for the automation pick lists. */
   getChampions(): Promise<ChampionSummary[]>
-  /** Best champions to pick against `championId` in `role`, from U.GG matchup data. Empty on failure. */
-  getCounters(championId: number, role: CounterRole): Promise<CounterEntry[]>
+  /** Best champions to pick against `championId` overall (all roles), from U.GG. Empty on failure. */
+  getCounters(championId: number): Promise<CounterEntry[]>
+  /** Full details (rank, mastery, recent games) for any player by PUUID. `null` if unavailable. */
+  getPlayerDetails(puuid: string): Promise<PlayerDetails | null>
+  /** The logged-in player's recent games with full per-game stats. Empty while disconnected. */
+  getMatchHistory(): Promise<MatchHistoryEntry[]>
+  /**
+   * Full scoreboard (both teams + kill participation) for one match. `withRanks` adds each player's
+   * current Solo rank (10 extra lookups) — pass it only when a row is expanded. `null` if unavailable.
+   */
+  getMatchDetail(gameId: number, withRanks?: boolean): Promise<MatchDetail | null>
+  /** Epoch-ms of a player's most recent ranked solo game (for decay). `null` if unavailable. */
+  getLastRankedGame(puuid: string): Promise<number | null>
   /** Recent League patches from the official patch-notes listing, newest first. Empty on failure. */
   getPatchNotes(): Promise<PatchNote[]>
   /** Parsed champion buffs/nerfs for one patch (by its notes URL). `null` on failure. */
@@ -333,6 +482,10 @@ export const IPC = {
   getAsset: 'kali:get-asset',
   getChampions: 'kali:get-champions',
   getCounters: 'kali:get-counters',
+  getPlayerDetails: 'kali:get-player-details',
+  getMatchHistory: 'kali:get-match-history',
+  getMatchDetail: 'kali:get-match-detail',
+  getLastRankedGame: 'kali:get-last-ranked-game',
   getPatchNotes: 'kali:get-patch-notes',
   getPatchDetail: 'kali:get-patch-detail',
   openPatchNotes: 'kali:open-patch-notes',

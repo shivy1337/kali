@@ -17,6 +17,7 @@ import type { LiveGame, Lobby, Profile } from '../../shared/types'
 import { ChampionList } from '../components/ChampionList'
 import { ChampSelectPanel } from '../components/ChampSelectPanel'
 import { LiveGameView } from '../components/LiveGameView'
+import { LookupPrefs } from '../components/LookupPrefs'
 import { Icon } from '../components/ui/Icon'
 import { Select, type SelectOption } from '../components/ui/Select'
 import { Toggle } from '../components/ui/Toggle'
@@ -284,6 +285,7 @@ export function RevealPage({
     <div className="space-y-4">
       {reveal}
       <div className="mx-auto max-w-[760px] space-y-4">
+        <LookupPrefs />
         <StatusLine status={status} />
 
         <Section title="Queue">

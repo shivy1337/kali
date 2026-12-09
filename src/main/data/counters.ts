@@ -58,27 +58,43 @@ async function currentPatch(): Promise<string> {
 }
 
 /**
- * Top champions that counter `championId` in `role`, best first. Each entry is the *opponent's*
- * win rate in that matchup and how many games it's based on. Empty on any failure.
+ * Top champions that counter `championId`, best first — aggregated across every role, so the
+ * result is the champion's OVERALL counters, not tied to a lane (a first-picked Soraka shows
+ * "Soraka counters", never a nonsensical "Soraka top"). Each entry is the *opponent's* win rate in
+ * that matchup and how many games it's based on. Empty on any failure.
  */
-export async function getCounters(championId: number, role: CounterRole): Promise<CounterEntry[]> {
-  const roleId = ROLE_ID[role]
-  if (!roleId || !Number.isInteger(championId) || championId <= 0) return []
+export async function getCounters(championId: number): Promise<CounterEntry[]> {
+  if (!Number.isInteger(championId) || championId <= 0) return []
 
-  const key = `${championId}:${roleId}`
+  const key = `${championId}`
   const cached = matchupCache.get(key)
   if (cached && Date.now() - cached.at < MATCHUP_TTL) return cached.data
 
   const patch = await currentPatch()
   const url = `https://stats2.u.gg/lol/1.5/matchups/${patch}/ranked_solo_5x5/${championId}/1.5.0.json`
   const json = await fetchJson<MatchupJson>(url)
-  const rows = json?.[REGION]?.[RANK]?.[String(roleId)]?.[0]
-  if (!Array.isArray(rows)) return []
+  const byRole = json?.[REGION]?.[RANK]
+  if (!byRole) return []
+
+  // Sum wins/games per opponent across all of the champion's roles. The main role dominates the
+  // sample, so this is effectively "who beats this champion overall", games-weighted.
+  const agg = new Map<number, { wins: number; games: number }>()
+  for (const roleId of Object.values(ROLE_ID)) {
+    const rows = byRole[String(roleId)]?.[0]
+    if (!Array.isArray(rows)) continue
+    for (const row of rows) {
+      const [opponentId, wins, games] = row
+      if (!games || opponentId === championId) continue
+      const cur = agg.get(opponentId) ?? { wins: 0, games: 0 }
+      cur.wins += wins
+      cur.games += games
+      agg.set(opponentId, cur)
+    }
+  }
 
   const entries: CounterEntry[] = []
-  for (const row of rows) {
-    const [opponentId, wins, games] = row
-    if (!games || games < MIN_GAMES || opponentId === championId) continue
+  for (const [opponentId, { wins, games }] of agg) {
+    if (games < MIN_GAMES) continue
     // wins/games is the target champion's win rate against this opponent; flip it for the opponent.
     entries.push({ championId: opponentId, winRate: 1 - wins / games, games })
   }

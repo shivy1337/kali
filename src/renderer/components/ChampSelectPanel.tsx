@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import type { CounterRole, EnemyPick, Lobby, LobbyPlayer } from '../../shared/types'
+import type { EnemyPick, Lobby, LobbyPlayer } from '../../shared/types'
 import { tierName } from '../lib/format'
 import { LOOKUP_LABELS, usePrefs } from '../lib/prefs'
 import { tierStyle } from '../lib/tiers'
@@ -20,14 +20,6 @@ const LANES: { pos: string; label: string }[] = [
   { pos: 'BOTTOM', label: 'ADC' },
   { pos: 'UTILITY', label: 'SUP' }
 ]
-
-const POS_TO_ROLE: Record<string, CounterRole> = {
-  TOP: 'top',
-  JUNGLE: 'jungle',
-  MIDDLE: 'middle',
-  BOTTOM: 'bottom',
-  UTILITY: 'utility'
-}
 
 const CELL = 'flex h-12 items-center gap-2.5 rounded-md border px-2.5 text-left'
 
@@ -149,7 +141,7 @@ function EnemyCell({
 /** Live champ select laid out by lane: your team vs the enemy, with counters on an enemy pick. */
 export function ChampSelectPanel({ lobby, className = '' }: { lobby: Lobby; className?: string }) {
   const [openCell, setOpenCell] = useState<number | null>(null)
-  const [counter, setCounter] = useState<{ championId: number; role: CounterRole } | null>(null)
+  const [counter, setCounter] = useState<number | null>(null)
   const prefs = usePrefs()
   const champions = useChampions()
   const revealed = lobby.players.filter((p) => p.profile !== null)
@@ -232,7 +224,6 @@ export function ChampSelectPanel({ lobby, className = '' }: { lobby: Lobby; clas
         </div>
         <div className="flex flex-col gap-1.5">
           {rows.map((row, i) => {
-            const role = row.pos ? POS_TO_ROLE[row.pos] : undefined
             const enemyName =
               row.enemy && row.enemy.championId > 0 ? champions.name(row.enemy.championId) : null
             return (
@@ -253,21 +244,12 @@ export function ChampSelectPanel({ lobby, className = '' }: { lobby: Lobby; clas
                 <EnemyCell
                   enemy={row.enemy}
                   name={enemyName}
-                  selected={
-                    !!counter &&
-                    !!row.enemy &&
-                    counter.championId === row.enemy.championId &&
-                    counter.role === role
-                  }
+                  selected={!!row.enemy && counter === row.enemy.championId}
                   onSelect={
-                    enemyName && role && row.enemy
+                    enemyName && row.enemy
                       ? () => {
-                          const picked = row.enemy!
-                          setCounter((c) =>
-                            c && c.championId === picked.championId && c.role === role
-                              ? null
-                              : { championId: picked.championId, role }
-                          )
+                          const id = row.enemy!.championId
+                          setCounter((c) => (c === id ? null : id))
                         }
                       : null
                   }
@@ -276,12 +258,8 @@ export function ChampSelectPanel({ lobby, className = '' }: { lobby: Lobby; clas
             )
           })}
         </div>
-        {counter && (
-          <CountersInline
-            championId={counter.championId}
-            role={counter.role}
-            onClose={() => setCounter(null)}
-          />
+        {counter !== null && (
+          <CountersInline championId={counter} onClose={() => setCounter(null)} />
         )}
       </div>
 

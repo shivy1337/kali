@@ -24,7 +24,7 @@ export function Tooltip({
       {children}
       <span
         role="tooltip"
-        className={`pointer-events-none absolute z-50 rounded border border-border bg-elevated px-2 py-1 text-[11px] leading-none whitespace-nowrap text-primary opacity-0 shadow-lg shadow-base/60 transition-opacity delay-150 duration-150 group-has-[:focus-visible]/tip:opacity-100 group-hover/tip:opacity-100 ${position}`}
+        className={`pointer-events-none absolute z-50 w-max max-w-[min(240px,70vw)] rounded border border-border bg-elevated px-2 py-1 text-[11px] leading-snug text-primary opacity-0 shadow-lg shadow-base/60 transition-opacity delay-150 duration-150 group-has-[:focus-visible]/tip:opacity-100 group-hover/tip:opacity-100 ${position}`}
       >
         {label}
       </span>
