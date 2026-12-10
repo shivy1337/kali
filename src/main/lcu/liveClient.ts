@@ -18,7 +18,16 @@ export interface LiveClientPlayer {
   items?: { itemID?: number; slot?: number }[]
 }
 
+/** The local player; their name is never hidden by streamer mode, unlike everyone in allPlayers. */
+export interface LiveClientActivePlayer {
+  riotId?: string
+  riotIdGameName?: string
+  riotIdTagLine?: string
+  summonerName?: string
+}
+
 export interface LiveClientData {
+  activePlayer?: LiveClientActivePlayer
   gameData?: { gameTime?: number; gameMode?: string }
   allPlayers?: LiveClientPlayer[]
 }

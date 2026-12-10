@@ -121,6 +121,24 @@ export class LiveGameTracker {
           localTeam = resolved.find((r) => r.championId === localGf.championId)?.lp.team ?? null
         }
       }
+      // Fallback (loading screen / streamer mode, before gameflow carries puuids): identify our team
+      // from the live client's active player — your own name is never hidden — matched to the roster.
+      // Without this, localTeam stays null and every player defaults to "your", so the enemy team is
+      // empty until gameflow catches up.
+      if (!localTeam) {
+        const active = live?.activePlayer
+        const keys = [active?.riotId, active?.summonerName, active?.riotIdGameName]
+          .filter((n): n is string => !!n)
+          .map((n) => n.toLowerCase())
+        if (keys.length > 0) {
+          const localLive = resolved.find((r) =>
+            [r.lp.riotId, r.lp.summonerName, r.lp.riotIdGameName].some(
+              (n) => !!n && keys.includes(n.toLowerCase())
+            )
+          )
+          localTeam = localLive?.lp.team ?? null
+        }
+      }
 
       const build = async ({
         lp,
