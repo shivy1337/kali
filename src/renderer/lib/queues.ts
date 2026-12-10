@@ -26,3 +26,25 @@ const QUEUE_LABELS: Record<number, string> = {
 export function queueLabel(queueId: number): string {
   return QUEUE_LABELS[queueId] ?? 'Game'
 }
+
+/**
+ * Player-facing queues for the match-history filter, in a friendly order and deduped by label
+ * (Co-op vs AI / URF span several ids). The filter matches by label via `queueLabel`, so picking
+ * "Co-op vs AI" catches every co-op id. Listed in full, independent of what's in the history.
+ */
+export const FILTER_QUEUES: readonly string[] = [
+  'Ranked Solo',
+  'Ranked Flex',
+  'Normal Draft',
+  'Normal Blind',
+  'ARAM',
+  'Quickplay',
+  'URF',
+  'Arena',
+  'Nexus Blitz',
+  'Ultimate Spellbook',
+  'One for All',
+  'Clash',
+  'ARAM Clash',
+  'Co-op vs AI'
+]

@@ -8,9 +8,11 @@ import type {
   ScoreboardTeam
 } from '../../shared/types'
 import { tierName, timeAgo } from '../lib/format'
-import { queueLabel } from '../lib/queues'
+import { FILTER_QUEUES, queueLabel } from '../lib/queues'
 import { tierStyle } from '../lib/tiers'
 import { useAsset } from '../lib/useAsset'
+import { useChampions } from '../lib/useChampions'
+import { ChampionPicker } from './ChampionPicker'
 import { ItemRow } from './ItemRow'
 import { Icon } from './ui/Icon'
 import { Select, type SelectOption } from './ui/Select'
@@ -644,6 +646,18 @@ function StatsSummary({ entries }: { entries: MatchHistoryEntry[] }) {
 }
 
 /** The logged-in player's recent games with filters, OP.GG-style, on the home screen. */
+/** Small champion icon for the champion-filter trigger button. */
+function FilterChampIcon({ id, name }: { id: number; name: string }) {
+  const icon = useAsset('champion', id || null)
+  return icon ? (
+    <img src={icon} alt="" draggable={false} className="h-[18px] w-[18px] rounded object-cover" />
+  ) : (
+    <span className="flex h-[18px] w-[18px] items-center justify-center rounded border border-border bg-base font-mono text-[7px] text-muted">
+      {name.slice(0, 2)}
+    </span>
+  )
+}
+
 export function MatchHistory({
   connection,
   profile,
@@ -658,6 +672,8 @@ export function MatchHistory({
   const [error, setError] = useState(false)
   const [champ, setChamp] = useState<string>(ALL)
   const [queue, setQueue] = useState<string>(ALL)
+  const [champPickerOpen, setChampPickerOpen] = useState(false)
+  const champions = useChampions()
   // Full match detail per game (both teams), for the inline roster + the expanded scoreboard.
   const [details, setDetails] = useState<Map<number, MatchDetail>>(new Map())
   // Game ids whose detail already includes per-player ranks (loaded on expand).
@@ -728,28 +744,21 @@ export function MatchHistory({
       .catch(() => ranked.current.delete(gameId))
   }, [])
 
-  const champOptions = useMemo<SelectOption<string>[]>(() => {
-    const seen = new Map<number, string>()
-    for (const e of entries ?? []) if (e.championId > 0) seen.set(e.championId, e.championName)
-    const opts = [...seen.entries()]
-      .sort((a, b) => a[1].localeCompare(b[1]))
-      .map(([id, name]) => ({ value: String(id), label: name }))
-    return [{ value: ALL, label: 'All champions' }, ...opts]
-  }, [entries])
+  // The whole LoL roster / queue list — not just what's in the history — so the filters feel complete.
+  const selectedChamp = champ === ALL ? null : (champions.byId.get(Number(champ)) ?? null)
 
-  const queueOptions = useMemo<SelectOption<string>[]>(() => {
-    const seen = new Set<number>()
-    for (const e of entries ?? []) seen.add(e.queueId)
-    const opts = [...seen]
-      .map((id) => ({ value: String(id), label: queueLabel(id) }))
-      .sort((a, b) => a.label.localeCompare(b.label))
-    return [{ value: ALL, label: 'All queues' }, ...opts]
-  }, [entries])
+  const queueOptions = useMemo<SelectOption<string>[]>(
+    () => [
+      { value: ALL, label: 'All queues' },
+      ...FILTER_QUEUES.map((label) => ({ value: label, label }))
+    ],
+    []
+  )
 
   const filtered = (entries ?? []).filter(
     (e) =>
       (champ === ALL || String(e.championId) === champ) &&
-      (queue === ALL || String(e.queueId) === queue)
+      (queue === ALL || queueLabel(e.queueId) === queue)
   )
 
   return (
@@ -758,17 +767,44 @@ export function MatchHistory({
         <h2 className="mr-auto text-[14px] font-bold">Match history</h2>
         {entries && entries.length > 0 && (
           <>
-            <Select
-              label="Champion"
-              value={champ}
-              options={champOptions}
-              onChange={setChamp}
-              compact
-            />
+            <button
+              type="button"
+              onClick={() => setChampPickerOpen(true)}
+              aria-label="Filter by champion"
+              className={`no-drag flex h-8 items-center gap-2 rounded-md border bg-surface px-2.5 text-xs font-semibold transition-colors duration-150 hover:border-border-hover ${
+                champ === ALL ? 'border-border' : 'border-accent/60'
+              }`}
+            >
+              {selectedChamp ? (
+                <FilterChampIcon id={selectedChamp.id} name={selectedChamp.name} />
+              ) : (
+                <Icon name="list" size={14} className="text-muted" />
+              )}
+              <span className="max-w-[130px] truncate">
+                {selectedChamp ? selectedChamp.name : 'All champions'}
+              </span>
+              <Icon name="chevrons" size={14} className="shrink-0 text-muted" />
+            </button>
             <Select label="Queue" value={queue} options={queueOptions} onChange={setQueue} compact />
           </>
         )}
       </div>
+
+      {champPickerOpen && (
+        <ChampionPicker
+          title="Filter by champion"
+          exclude={[]}
+          onPick={(id) => {
+            setChamp(String(id))
+            setChampPickerOpen(false)
+          }}
+          onPickAll={() => {
+            setChamp(ALL)
+            setChampPickerOpen(false)
+          }}
+          onClose={() => setChampPickerOpen(false)}
+        />
+      )}
 
       {connection !== 'connected' ? (
         <div className="rounded-md border border-border bg-surface/40 p-4 text-center text-xs text-muted">
