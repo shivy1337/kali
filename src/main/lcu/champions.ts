@@ -80,21 +80,31 @@ export class ChampionData {
    * (localized) keys are kept, so this matches whatever language either API happens to return.
    */
   private async addEnglishNames(): Promise<void> {
-    if (!this.byName) return
+    if (!this.byName || !this.names) return
     const en = await fetchCdnJson<LcuChampionSummary[]>(CDRAGON_CHAMPION_SUMMARY)
     if (!en) return
+    const enById = new Map<number, string>()
     // Sort by id ascending so the canonical (lowest-id) champion wins over event-mode duplicates
     // (ids 60000+) that reuse the same name.
     for (const c of [...en].sort((a, b) => a.id - b.id)) {
-      if (!c || c.id <= 0) continue
-      if (c.name) {
-        const key = c.name.toLowerCase()
-        if (!this.byName.has(key)) this.byName.set(key, c.id)
-      }
+      if (!c || c.id <= 0 || !c.name) continue
+      if (!enById.has(c.id)) enById.set(c.id, c.name)
+      // name/alias -> id, so idByName matches the live API's English names (localized keys kept too).
+      const key = c.name.toLowerCase()
+      if (!this.byName.has(key)) this.byName.set(key, c.id)
       if (c.alias) {
-        const key = c.alias.toLowerCase()
-        if (!this.byName.has(key)) this.byName.set(key, c.id)
+        const alias = c.alias.toLowerCase()
+        if (!this.byName.has(alias)) this.byName.set(alias, c.id)
       }
+      // Show English champion names across Kali (the app's UI is English), falling back to the
+      // client's localized name only for an id Community Dragon doesn't list.
+      this.names.set(c.id, c.name)
+    }
+    // Rebuild the picker list with English names (keep roles from the client's summary for filtering).
+    if (this.summary) {
+      this.summary = this.summary
+        .map((c) => ({ ...c, name: enById.get(c.id) ?? c.name }))
+        .sort((a, b) => a.name.localeCompare(b.name))
     }
   }
 
